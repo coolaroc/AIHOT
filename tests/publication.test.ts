@@ -31,6 +31,11 @@ const SOURCE = `test-publication-${T}`;
 const BODY = `FULLTEXT-${T} `.repeat(40);
 const REPORT_KEY = `2099-12-${String(10 + Math.floor(Math.random() * 19))}`;
 const app = await buildApp();
+let listenAddress: string | null = null;
+async function ensureAddress() {
+  listenAddress ??= await app.listen({ host: "127.0.0.1", port: 0 });
+  return listenAddress;
+}
 
 before(async () => {
   await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, site_fulltext, syndicate_fulltext, next_fetch_at)
@@ -116,7 +121,7 @@ test("single-item REST, Agent and MCP reads share current body grants and withdr
   assert.equal((await get("/api/v1/items/invalid.id")).status, 400);
   assert.equal((await get("/api/v1/items/does-not-exist")).status, 404);
 
-  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const address = await ensureAddress();
   const client = new Client({ name: "publication-detail-check", version: "1.0.0" });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${address}/api/mcp`)));
@@ -738,7 +743,7 @@ test("browsing 全部动态 on every exit leaves out items below the floor, whic
   assert.equal(pool.total, shown.length, "web page count");
   const v1 = JSON.parse((await get("/api/v1/items?mode=all&limit=50")).body);
   assert.deepEqual(ours(v1.items.map((i: { id: string }) => i.id)), shown, "公开接口请通过 v1Items 使用 browsedCondition");
-  const address = await app.listen({ host: "127.0.0.1", port: 0 });
+  const address = await ensureAddress();
   const client = new Client({ name: "publication-test", version: "1.0.0" });
   try {
     await client.connect(new StreamableHTTPClientTransport(new URL("/api/mcp", address)));

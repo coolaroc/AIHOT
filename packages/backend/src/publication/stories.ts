@@ -17,7 +17,7 @@ import { storyTexts } from "./story-text.ts";
 import { topicsOfStoryFromReports } from "./topics.ts";
 import { mentionsIn } from "./mentions.ts";
 import { itemUrl, storyUrl, v1StoryApiUrl } from "./links.ts";
-import { xAuthorView, type ItemRow } from "./items.ts";
+import { sourceView, xAuthorView, type ItemRow } from "./items.ts";
 import { sourceOwnsPost } from "../sources/account.ts";
 
 export type StoryLookup = { kind: "found"; storyId: number; publicId: string } | { kind: "merged"; storyId: number; target: string } | { kind: "not_found" };
@@ -51,6 +51,7 @@ interface ReportRow extends RepresentativeIdentity {
   source_icon_url: string | null;
   x_post: ItemRow["x_post"];
   author_avatar_url: string | null;
+  suppress_original?: boolean;
   role: string;
   originalTitle: string | null;
   tags: string[];
@@ -79,9 +80,9 @@ async function storyReports(storyId: number, now: Date): Promise<ReportRow[]> {
   return sql<ReportRow[]>`
     SELECT DISTINCT ON (p.article_id) p.article_id AS id, p.title, p.original_title AS "originalTitle", p.tags, p.summary, p.url, p.selected,
       coalesce(p.published_at, p.discovered_at) AS at, s.id AS source_id, s.name AS source_name,
-      (s.tier = 'T1') AS first_party, f.id AS fact_id, p.channel, s.icon_url AS source_icon_url,
-      jsonb_build_object('authorName', a.x_post->>'authorName', 'handle', a.x_post->>'handle', 'avatarUrl', a.x_post->>'avatarUrl') AS x_post,
-      CASE WHEN s.kind = 'x_search' AND ${sourceOwnsPost(sql`s.config`, sql`a.x_post`)} THEN s.icon_url END AS author_avatar_url,
+      (s.tier = 'T1') AS first_party, f.id AS fact_id, p.channel, p.suppress_original, s.icon_url AS source_icon_url,
+      CASE WHEN NOT p.suppress_original THEN jsonb_build_object('authorName', a.x_post->>'authorName', 'handle', a.x_post->>'handle', 'avatarUrl', a.x_post->>'avatarUrl') END AS x_post,
+      CASE WHEN NOT p.suppress_original AND s.kind = 'x_search' AND ${sourceOwnsPost(sql`s.config`, sql`a.x_post`)} THEN s.icon_url END AS author_avatar_url,
       CASE WHEN ${compositeCondition()} THEN 'mention' ELSE fa.role END AS role, p.body_mode, p.score, p.timeline_at, ${REPRESENTATIVE_COLUMNS}
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
     JOIN sources s ON s.id = p.source_id JOIN articles a ON a.id = p.article_id
@@ -94,9 +95,9 @@ function reportView(r: ReportRow): StoryReportView {
     id: r.id,
     title: r.title,
     summary: r.summary,
-    source: { id: r.source_id, name: publicSourceName(r.source_name), firstParty: r.first_party },
+    source: { ...sourceView(r.source_id, r.source_name, r.source_icon_url), firstParty: r.first_party },
     channel: r.channel,
-    x: xAuthorView(r),
+    x: r.suppress_original ? null : xAuthorView(r),
     publishedAt: r.at.toISOString(),
     selected: r.selected,
   };

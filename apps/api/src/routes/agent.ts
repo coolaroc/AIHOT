@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { Locale } from "@aihot/contracts/i18n";
 import { isReportKey, REPORT_NAMES, REPORT_NAMES_EN } from "@aihot/contracts/reports";
-import { PUBLIC_API_CATEGORY_KEYS, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
+import { ARTICLE_ID_PATTERN, PUBLIC_API_CATEGORY_KEYS, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import { AGENT_ITEM_LIMIT, agentGuide, dailyAnswer, hotAnswer, itemAnswer, latestAnswer, periodAnswer, searchAnswer, searchItems, storyAnswer } from "@aihot/backend/publication/agent";
 import { v1Item, v1Items } from "@aihot/backend/publication/v1";
 import { resolveStory, v1HotTopics, v1Story } from "@aihot/backend/publication/stories";
@@ -75,7 +75,7 @@ export function registerAgent(app: FastifyInstance) {
   app.get("/api/v1/agent/items/:id", publicHandler(async (req, reply) => {
     strictQuery(req, []);
     const id = (req.params as { id: string }).id;
-    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new QueryError("id must be an item ID returned by search or a listing.");
+    if (!ARTICLE_ID_PATTERN.test(id)) throw new QueryError("id must be an item ID returned by search or a listing.");
     const body = await v1Item(id);
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "没有这个公开条目。" });
     return markdown(req, reply, itemAnswer(body), "agent-item", V1_OPERATIONS.itemById.cacheControl);

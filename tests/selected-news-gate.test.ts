@@ -80,10 +80,10 @@ test('only explicitly trusted editorial sources retain upstream selection; T1 an
   installModules([mainSite]);
   try {
     for (const sourceId of ['feixiaohao-flash', 'feixiaohao-article', `feixiaohao-other-${T}`, `${SOURCE}-first-party`]) {
-      await sql`INSERT INTO sources(id,name,kind,tier,first_party,owner_entity_id,participation_mode,next_fetch_at)
-        VALUES (${sourceId},${sourceId},'json_list','T1',true,'feixiaohao','editorial','2100-01-01')`;
+      await sql`INSERT INTO sources(id,name,kind,tier,owner_entity_id,participation_mode,next_fetch_at)
+        VALUES (${sourceId},${sourceId},'json_list','T1','feixiaohao','editorial','2100-01-01')`;
       const { articleId } = await upsertMaterial({ sourceId, url: `https://example.org/${sourceId}`, title: `人工编辑内容 ${sourceId}`,
-        bodyText: '完整的人工编辑正文。', bodyStatus: 'ok', via: 'fetch', publishedAt: new Date() });
+        bodyText: '完整的人工编辑正文。', bodyStatus: 'ok', via: 'fetch', publishedAt: new Date('2026-09-28T01:02:03Z') });
       await sql`INSERT INTO analyses(article_id,input_revision,origin,relevance,title_zh,summary_zh,selected,score)
         VALUES (${articleId},1,'rule','pass','人工编辑标题','人工编辑摘要',false,35)`;
       await sql`UPDATE articles SET grouping_status='pending',selection_adds_value=false WHERE id=${articleId}`;

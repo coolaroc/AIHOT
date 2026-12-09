@@ -13,7 +13,7 @@ import type { Locale } from "@aihot/contracts/i18n";
 import { isReportKey, REPORT_NAMES, REPORT_NAMES_EN } from "@aihot/contracts/reports";
 import { PUBLIC_INTERFACE_VERSION } from "@aihot/contracts/http-policy";
 import { MCP_TOOL_NAMES as T, mcpToolName } from "@aihot/contracts/mcp";
-import { PUBLIC_API_CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
+import { ARTICLE_ID_PATTERN, PUBLIC_API_CATEGORY_KEYS } from "@aihot/contracts/taxonomy";
 import { config } from "@aihot/backend/config";
 import { shouldEvictPath } from "@aihot/contracts/http-cache";
 import { cached, type Cached } from "@aihot/backend/lib/cache";
@@ -211,7 +211,7 @@ function registerTools(server: McpServer) {
     T.item,
     {
       description: `Read an item ID returned by ${T.search} or ${T.latest}. Returns the summary and authorized Markdown body. Withdrawn and isolated items are unavailable; never infer missing full text from a summary.`,
-      inputSchema: z.strictObject({ id: z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/).describe("Item ID returned by search or a listing.") }),
+      inputSchema: z.strictObject({ id: z.string().regex(ARTICLE_ID_PATTERN).describe("Item ID returned by search or a listing.") }),
       annotations: ANNOTATIONS,
     },
     safe(T.item, async (args) => {

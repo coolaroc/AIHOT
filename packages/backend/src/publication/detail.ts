@@ -145,7 +145,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
       tags: [],
       assets: [],
       catalyst: null,
-      x: authorView(row),
+      x: row.suppress_original ? null : authorView(row),
       readingMode: "summary-only",
       author: null,
       body: null,

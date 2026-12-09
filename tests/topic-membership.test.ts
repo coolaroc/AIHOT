@@ -15,16 +15,16 @@ test("topic lists and pool counts share the exact membership predicate", async (
   const at = new Date("2026-01-01T00:00:00Z");
   const now = new Date(+at + 1000);
   const cases = [
-    { title: "", original: null, tags: ["Agent"], topics: ["agent"] },
-    { title: "Anthropic Agent", original: null, tags: [], topics: [] },
-    { title: "", original: null, tags: ["entity:anthropic"], topics: ["anthropic"] },
-    { title: "Unrelated", original: null, tags: ["entity:anthropic", "entity:openai"], topics: [] },
-    { title: "Unrelated", original: "ANTHROPIC launches a model", tags: ["entity:anthropic", "entity:openai"], topics: ["anthropic"] },
-    { title: "Metadata", original: null, tags: ["entity:meta", "entity:openai"], topics: [] },
-    { title: "发布Meta的新模型", original: null, tags: ["entity:meta", "entity:openai"], topics: ["meta"] },
-    { title: "Unselected", original: null, tags: ["Agent", "entity:anthropic"], topics: ["agent", "anthropic"], selected: false },
-    { title: "Withdrawn", original: null, tags: ["Agent", "entity:anthropic"], topics: ["agent", "anthropic"], visibility: "withdrawn" },
-    { title: "Future", original: null, tags: ["Agent", "entity:anthropic"], topics: ["agent", "anthropic"], future: true },
+    { title: "", original: null, tags: ["Layer2"], topics: ["layer2"] },
+    { title: "Ethereum Layer2", original: null, tags: [], topics: [] },
+    { title: "", original: null, tags: ["entity:ethereum"], topics: ["ethereum"] },
+    { title: "Unrelated", original: null, tags: ["entity:ethereum", "entity:solana"], topics: [] },
+    { title: "Unrelated", original: "ETHEREUM launches an upgrade", tags: ["entity:ethereum", "entity:solana"], topics: ["ethereum"] },
+    { title: "Suite", original: null, tags: ["entity:sui", "entity:solana"], topics: [] },
+    { title: "发布Sui的新协议", original: null, tags: ["entity:sui", "entity:solana"], topics: ["sui"] },
+    { title: "Unselected", original: null, tags: ["Layer2", "entity:ethereum"], topics: ["layer2", "ethereum"], selected: false },
+    { title: "Withdrawn", original: null, tags: ["Layer2", "entity:ethereum"], topics: ["layer2", "ethereum"], visibility: "withdrawn" },
+    { title: "Future", original: null, tags: ["Layer2", "entity:ethereum"], topics: ["layer2", "ethereum"], future: true },
   ];
   await sql`INSERT INTO sources (id, name, kind, tier) VALUES (${prefix}, ${prefix}, 'rss', 'T1')`;
   for (const [i, row] of cases.entries()) {
@@ -36,7 +36,7 @@ test("topic lists and pool counts share the exact membership predicate", async (
       VALUES (${id}, ${prefix}, ${row.title}, ${row.original}, ${`https://example.org/${id}`}, ${at}, ${at},
         ${at}, ${row.future ? new Date(+now + 1) : at}, ${row.selected ?? true}, true, ${row.visibility ?? "public"}, 'news', ${row.tags})`;
   }
-  const topics = ["anthropic", "meta", "agent"].map(slug => findTopic(slug)!);
+  const topics = ["ethereum", "sui", "layer2"].map(slug => findTopic(slug)!);
   const membership = new Map((await sql<{ id: string; topics: string[] }[]>`
     SELECT p.article_id AS id, ${topicMembership(topics)} AS topics FROM publications p WHERE p.source_id = ${prefix}`)
     .map(row => [row.id, row.topics]));

@@ -1,7 +1,7 @@
 // Public API v1 (long-term). Field shapes follow the OpenAPI document at /openapi-v1.json (the paths stay
 // /api/v1); each operation's query parameters and Cache-Control are listed in V1_OPERATIONS.
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { PUBLIC_API_CATEGORY_KEYS, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
+import { ARTICLE_ID_PATTERN, PUBLIC_API_CATEGORY_KEYS, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
 import { ENGLISH } from "@aihot/contracts/english";
 import type { Locale } from "@aihot/contracts/i18n";
 import { config } from "@aihot/backend/config";
@@ -129,7 +129,7 @@ export function registerV1(app: FastifyInstance) {
   app.get("/api/v1/items/:id", publicHandler(async (req, reply) => {
     strictQuery(req, V1_OPERATIONS.itemById.queryKeys);
     const id = (req.params as { id: string }).id;
-    if (!/^[a-zA-Z0-9_-]{1,80}$/.test(id)) throw new QueryError("id must be an item ID returned by search or a listing.");
+    if (!ARTICLE_ID_PATTERN.test(id)) throw new QueryError("id must be an item ID returned by search or a listing.");
     const body = await v1Item(id);
     if (!body) return sendProblem(req, reply, { status: 404, code: "not_found", detail: "No public item exists for this ID.", cacheControl: "public, max-age=60, must-revalidate" });
     return sendV1(req, reply, body, { etagPrefix: "v1-item", cacheControl: V1_OPERATIONS.itemById.cacheControl });

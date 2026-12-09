@@ -63,7 +63,7 @@ export const PUBLIC_ITEM_COLUMNS = sql`p.article_id AS id, p.title, p.summary, p
 export const ITEM_COLUMNS = sql`
   ${PUBLIC_ITEM_COLUMNS}, p.original_title, p.reason, p.tags, p.assets, p.catalyst, p.score,
   p.selected, p.seat, p.channel, p.discovered_at, p.timeline_at, p.visibility,
-  p.body_mode, p.suppress_original, p.indexable, p.fact_id, s.id AS source_id, s.participation_mode AS source_mode,
+  p.body_mode, p.suppress_original, p.indexable, p.fact_id, s.id AS source_id, s.icon_url AS source_icon_url, s.participation_mode AS source_mode,
   CASE WHEN NOT p.suppress_original THEN a.x_post END AS x_post,
   CASE WHEN p.body_mode = 'full' THEN a.x_article - 'html' END AS x_article,
   a.author, a.language,
@@ -187,9 +187,9 @@ export function xAuthorView(row: Pick<ItemRow, "channel" | "source_name" | "x_po
   };
 }
 
-export function sourceView(name: string, icon: string | null | undefined): SourceRef {
+export function sourceView(id: string | undefined, name: string, icon: string | null | undefined): SourceRef {
   const iconSrcSet = proxiedImageSet(icon, "avatar", true);
-  return { name: publicSourceName(name), iconUrl: proxiedImage(icon, "avatar", true), ...(iconSrcSet ? { iconSrcSet } : {}) };
+  return { ...(id ? { id } : {}), name: publicSourceName(name), iconUrl: proxiedImage(icon, "avatar", true), ...(iconSrcSet ? { iconSrcSet } : {}) };
 }
 
 export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<ItemRow, "quoted_zh" | "author_avatar_url" | "x_article">>, compact = false, responsive = compact): XPostView | null {
@@ -281,7 +281,7 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     originalTitle: row.original_title,
     summary: row.summary,
     reason: row.selected ? row.reason : null,
-    source: { id: row.source_id, name: publicSourceName(row.source_name) },
+    source: sourceView(row.source_id, row.source_name, row.source_icon_url),
     links: { original: row.url },
     publishedAt: row.published_at?.toISOString() ?? null,
     discoveredAt: row.discovered_at.toISOString(),
@@ -301,7 +301,7 @@ export function toItemSummary(row: ItemRow): ItemSummary {
 export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
   const item = toItemSummary(row);
   const x = showsPost(row) ? xView(row, true) : null;
-  const author = xAuthorView(row);
+  const author = row.suppress_original ? null : xAuthorView(row);
   return {
     id: item.id, title: item.title, summary: item.summary ?? (x?.text || null), reason: item.reason,
     source: item.source, publishedAt: item.publishedAt, timelineAt: item.timelineAt,

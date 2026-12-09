@@ -79,7 +79,7 @@ test("an unavailable relay uses official backups, preserves scoring thinking mod
     const { articleId } = await upsertMaterial({
       sourceId: SOURCE, url: `https://example.com/${T}/outage`, title: `Another product launch ${T}`,
       bodyText: `A different company launched a product with new pricing and availability. ${T} `.repeat(6),
-      bodyStatus: "ok", via: "fetch", publishedAt: new Date(),
+      bodyStatus: "ok", via: "fetch", publishedAt: new Date("2026-09-28T01:02:03Z"),
     } as never);
     const res = await analyzeArticle(articleId);
     assert.equal(res!.output!.selected, true);

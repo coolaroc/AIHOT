@@ -5,8 +5,7 @@ import { cachedByKey } from "../lib/cache.ts";
 import type { CategoryKey, ChannelKey } from "@aihot/contracts/taxonomy";
 import type { GroupReportsResponse } from "@aihot/contracts/site";
 import { sql } from "../db.ts";
-import { categoryCondition, channelCondition, symbolCondition, tagCondition } from "./items.ts";
-import { publicSourceName } from "./rules.ts";
+import { categoryCondition, channelCondition, sourceView, symbolCondition, tagCondition } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 
 export interface GroupReportsQuery {
@@ -40,8 +39,8 @@ registerLocalCacheInvalidator((scope) => {
 });
 
 async function read(q: GroupReportsQuery, now: Date): Promise<GroupReportsResponse | null> {
-  const members = await sql<{ id: string; title: string; timeline_at: Date; url: string; source_id: string; source_name: string }[]>`
-    SELECT DISTINCT p.article_id AS id, p.title, p.timeline_at, p.url, s.id AS source_id, s.name AS source_name
+  const members = await sql<{ id: string; title: string; timeline_at: Date; url: string; source_id: string; source_name: string; source_icon_url: string | null }[]>`
+    SELECT DISTINCT p.article_id AS id, p.title, p.timeline_at, p.url, s.id AS source_id, s.name AS source_name, s.icon_url AS source_icon_url
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
     JOIN sources s ON s.id = p.source_id
     WHERE f.public_id IN ${sql([q.factPublicId, ...(q.also ?? [])])} AND ${evidenceCondition()} AND ${listedCondition(now)}
@@ -54,7 +53,7 @@ async function read(q: GroupReportsQuery, now: Date): Promise<GroupReportsRespon
     reports: members.map((m) => ({
       id: m.id,
       title: m.title,
-      source: { id: m.source_id, name: publicSourceName(m.source_name) },
+      source: sourceView(m.source_id, m.source_name, m.source_icon_url),
       timelineAt: m.timeline_at.toISOString(),
       originalUrl: m.url,
     })),

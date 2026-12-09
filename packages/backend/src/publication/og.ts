@@ -47,7 +47,7 @@ export async function loadItemOgCard(id: string, lang: Locale = 'zh'): Promise<O
     };
   }
   return {
-    kicker: item.category ? CATEGORY_LABELS[item.category] : withSubject('动态'),
+    kicker: (item.category && CATEGORY_LABELS[item.category]) || withSubject('动态'),
     title: item.title,
     subtitle: item.summary,
     meta: `${item.source.name} · ${beijingDate(item.timelineAt)}`,

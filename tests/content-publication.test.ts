@@ -46,10 +46,10 @@ async function source(suffix: string, tier: string, owner: string | null = null,
     VALUES (${id},${suffix},'rss',${tier},'editorial',${owner},${sql.json(role ? { publisherRole: role } : {})},'2100-01-01')`;
   return id;
 }
-async function story(title = "OpenAI 发布 Dots") {
+async function story(title = "Ethereum 发布 Dots") {
   const [s] = await sql`INSERT INTO stories (public_id,title,first_report_at,latest_at) VALUES (${randomUUID()},${title},${at(100)},${at(0)}) RETURNING id, public_id`;
   const [f] = await sql`INSERT INTO facts (public_id,story_id,title,subject,action,object,conditions)
-    VALUES (${`f-${randomUUID()}`},${s!.id},${title},'OpenAI','发布','Dots','自主执行任务消耗额度') RETURNING id, public_id`;
+    VALUES (${`f-${randomUUID()}`},${s!.id},${title},'Ethereum','发布','Dots','自主执行任务消耗额度') RETURNING id, public_id`;
   return { storyId: Number(s!.id), storyPublicId: s!.public_id as string, factId: Number(f!.id), factPublicId: f!.public_id as string };
 }
 async function report(sourceId: string, group: Awaited<ReturnType<typeof story>>, opts: { title: string; hours: number; selected?: boolean; score?: number; role?: string }) {
@@ -80,44 +80,38 @@ test("article detail and Markdown preserve a source date without a clock time", 
 });
 
 test("source tier and event ownership are separate; mentions of an entity do not establish authority", () => {
-  const row = { body_mode: "full" as const, score: 70, timeline_at: now, source_tier: "T2", publisher_role: null, owner_entity_id: null, fact_subject: "OpenAI" };
-  const org = { ...row, source_tier: "T1_5", publisher_role: "organization", owner_entity_id: "openai", score: 60 };
+  const row = { body_mode: "full" as const, score: 70, timeline_at: now, source_tier: "T2", publisher_role: null, owner_entity_id: null, fact_subject: "Ethereum" };
+  const org = { ...row, source_tier: "T1_5", publisher_role: "organization", owner_entity_id: "ethereum", score: 60 };
   const person = { ...org, publisher_role: "person", score: 90 };
   assert.equal(pickRepresentative([person, org]), org);
   const first = { ...row, source_tier: "T1", score: 40, first_party: false };
   assert.equal(pickRepresentative([org, first]), first, "T1 does not depend on the first_party flag");
-  for (const subject of [null, "Databricks", "OpenAI合作伙伴", "Sam Altman (@sama)"]) {
+  for (const subject of [null, "Databricks", "Ethereum合作伙伴", "Vitalik Buterin (@vitalik)"]) {
     assert.equal(representativePriority({ ...org, fact_subject: subject }), 3, String(subject));
   }
-  assert.equal(representativePriority({ ...org, fact_subject: "ChatGPT" }), 1, "exact configured product alias");
-  assert.equal(representativePriority({ ...org, fact_subject: "OpenAI / Anthropic" }), 1, "explicit co-subject list");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "qwen", fact_subject: "Qwen Team" }), 1, "the company under another of its own names");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "qwen", fact_subject: "千问创作" }), 1, "Alibaba Qwen's creation sub-brand");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "qwen", fact_subject: "HappyWan" }), 1, "Alibaba's video generation brand");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "google", fact_subject: "Google Antigravity" }), 1, "Google's agent IDE sub-brand");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "anthropic", fact_subject: "Claude Devs" }), 1, "Anthropic's developer account name");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "ant-group", fact_subject: "Ant Ling (蚂蚁百灵)" }), 1, "Ant Group Ling official account");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "tencent", fact_subject: "Tencent-Hunyuan" }), 1, "Tencent Hunyuan official account");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "stepfun", fact_subject: "阶跃星辰 (StepFun)" }), 1, "StepFun bilingual subject");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "openbmb", fact_subject: "面壁智能" }), 1, "OpenBMB official account");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "minimax", fact_subject: "Hailuo_AI" }), 1, "MiniMax Hailuo sub-brand");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "mistral", fact_subject: "Mistral AI" }), 1, "Mistral AI official account");
+  assert.equal(representativePriority({ ...org, fact_subject: "Ethereum Foundation" }), 1, "exact configured org alias");
+  assert.equal(representativePriority({ ...org, fact_subject: "Ethereum / Solana" }), 1, "explicit co-subject list");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "binance", fact_subject: "Binance Research" }), 1, "the company under another of its own names");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "binance", fact_subject: "币安" }), 1, "Chinese brand alias");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "uniswap", fact_subject: "Unichain" }), 1, "Uniswap sub-brand");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "solana", fact_subject: "Solana Labs" }), 1, "Solana official org name");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "coinbase", fact_subject: "Base" }), 1, "Coinbase L2 sub-brand");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "aave", fact_subject: "Aave DAO" }), 1, "Aave DAO official name");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "slowmist", fact_subject: "慢雾科技" }), 1, "SlowMist Chinese official name");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "eigenlayer", fact_subject: "EigenDA" }), 1, "EigenLayer sub-brand");
   for (const [id, e] of Object.entries(ENTITIES)) {
     if (e.ownerOnly) assert.equal(STRUCTURE_SYSTEM.includes(`${id}（`), false, `ownerOnly entity ${id} stays out of STRUCTURE_SYSTEM prompt`);
   }
-  assert.equal(representativePriority({ ...org, owner_entity_id: "world-labs", fact_subject: "AMD + World Labs" }), 1);
-  assert.equal(representativePriority({ ...org, owner_entity_id: "xai", fact_subject: "SpaceXSI" }), 1, "xAI after its rename to SpaceX Super Intelligence");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "xai", fact_subject: "Grok Bot" }), 1, "xAI's agent product");
-  assert.equal(representativePriority({ ...org, owner_entity_id: "meta", fact_subject: "Muse" }), 1, "Meta's agent product");
-  assert.equal(representativePriority({ ...org, fact_subject: "OpenAI + " }), 3, "incomplete subject list is not evidence");
+  assert.equal(representativePriority({ ...org, owner_entity_id: "arbitrum", fact_subject: "Optimism + Offchain Labs" }), 1);
+  assert.equal(representativePriority({ ...org, fact_subject: "Ethereum + " }), 3, "incomplete subject list is not evidence");
   assert.equal(representativePriority({ ...org, owner_entity_id: null }), 3);
   assert.equal(representativePriority({ ...org, owner_entity_id: "unregistered-org", fact_subject: "unregistered-org" }), 3, "equal unknown strings are not verified identity");
-  assert.equal(representativePriority({ ...org, fact_subject: "OpenAI + unregistered-org" }), 3, "an unrecognized co-subject is not silently accepted");
+  assert.equal(representativePriority({ ...org, fact_subject: "Ethereum + unregistered-org" }), 3, "an unrecognized co-subject is not silently accepted");
   assert.equal(representativePriority({ ...row, first_party: true } as typeof row), 3, "the first_party flag never elevates a source");
 });
 
 test("mentions cannot choose a timeline origin, anchor, representative, or a latest-progress link", async () => {
-  const organization = await source("organization", "T1_5", "openai", "organization");
+  const organization = await source("organization", "T1_5", "ethereum", "organization");
   const media = await source("media", "T2");
   const t1 = await source("t1", "T1");
   const g = await story();

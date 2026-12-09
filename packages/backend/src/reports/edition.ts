@@ -19,6 +19,12 @@ import { pickRepresentative, representativePriority, REPRESENTATIVE_COLUMNS, typ
 import { factSources } from "../publication/coverage.ts";
 import { evidenceCondition, listedCondition, ownFactEvidenceCondition } from "../publication/scope.ts";
 
+const SECONDARY_RELEASE_CATEGORY = (() => {
+  const release = RELEASE;
+  if (!release) return null;
+  return CATEGORIES.find((c) => c.key !== release.category && !("commentary" in c))?.key ?? null;
+})();
+
 export interface ReportSectionDef { key: string; label: string }
 
 /** Each distinct report section in pack order, keyed by the first immutable category key that owns it. */
@@ -480,7 +486,7 @@ export async function dailyEdition(date: string, start: Date, end: Date): Promis
       3,
       ...fs.flatMap((f) => f.rows.filter((r) => isRelease(r.category, r.tags)).map((r) => representativePriority(r))),
     );
-    const alignedRelease = RELEASE !== null && rep.category === "ai-products" && !previous && (
+    const alignedRelease = RELEASE !== null && SECONDARY_RELEASE_CATEGORY !== null && rep.category === SECONDARY_RELEASE_CATEGORY && !previous && (
       (rep.fact_id !== null && releaseFacts.has(rep.fact_id)) || officialReleasePriority < 3
     );
     const category = alignedRelease ? RELEASE!.category : rep.category;
