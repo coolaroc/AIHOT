@@ -21,7 +21,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import * as cheerio from "cheerio";
-import { reportDateLabel, type FeedItemSummary, type ReportCitation, type ReportDetail, type ReportKind, type SiteItemDetail, type StoryDetail } from "@aihot/contracts/site";
+import { reportDateLabel, type ReportCitation, type ReportDetail, type ReportKind } from "@aihot/contracts/reports";
+import type { FeedItemSummary, SiteItemDetail, StoryDetail, TopicPage } from "@aihot/contracts/site";
+import { ENGLISH } from "@aihot/contracts/english";
 import { SEO_TITLES, SITE, withSubject } from "@aihot/site";
 import { articleLd, readFilters, reportLd } from "../apps/web/app/lib/seo.ts";
 import { dateLine } from "../apps/web/app/features/report/format.ts";
@@ -29,13 +31,21 @@ import { startWebServer, type WebServer } from "../apps/web/tests/web-server.ts"
 
 const at = "2026-10-04T08:00:00.000Z";
 const item: FeedItemSummary = { id: "metadata-fixture", title: "可核实的测试报道", summary: "报道摘要", reason: null, source: { name: "Fixture" }, publishedAt: at, timelineAt: at, category: "l1-l2", tags: [], score: 80, selected: true, channel: "news", x: null };
-const detail: SiteItemDetail = { ...item, x: null, originalTitle: null, links: { original: "https://example.org/report" }, discoveredAt: at, story: null, readingMode: "full", author: null, body: { zh: "<p>可核实的测试正文。</p>", original: null, zhKind: "original", complete: true }, outline: [], relatedStories: [], topics: [], tagTopics: {}, daily: null, indexable: true, googleNoindex: false, markdownAvailable: true, group: null, hasTranslation: false, bodyLanguage: "zh", mentions: [] };
+const detail: SiteItemDetail = { ...item, publishedDay: null, x: null, originalTitle: null, links: { original: "https://example.org/report" }, discoveredAt: at, story: null, readingMode: "full", author: null, body: { zh: "<p>可核实的测试正文。</p>", original: null, zhKind: "original", complete: true }, outline: [], relatedStories: [], topics: [], tagTopics: {}, daily: null, indexable: true, googleNoindex: false, markdownAvailable: true, group: null, hasTranslation: false, bodyLanguage: "zh", mentions: [] };
 /** Article pages by id: the fixture, one kept from Google only, one kept from every engine. */
 const details: Record<string, SiteItemDetail> = {
   [item.id]: detail,
+  "metadata-english": { ...detail, id: "metadata-english", title: "Translated headline" },
   "metadata-short": { ...detail, id: "metadata-short", googleNoindex: true },
   "metadata-hidden": { ...detail, id: "metadata-hidden", selected: false, indexable: false },
   "metadata-undated": { ...detail, id: "metadata-undated", publishedAt: null, discoveredAt: "2026-10-04T07:30:00.000Z" },
+  "metadata-date-only": { ...detail, id: "metadata-date-only", publishedDay: "2026-10-04", publishedAt: "2026-10-03T23:00:00.000Z" },
+  "metadata-xpost": {
+    ...detail,
+    id: "metadata-xpost",
+    channel: "x",
+    x: { authorName: "Fixture Author", handle: "fixture", avatarUrl: null, quoted: null, media: [], article: false },
+  },
 };
 const citation = (available: boolean): ReportCitation => ({ itemId: available ? item.id : "withdrawn", title: available ? item.title : "已撤下的旧头条", summary: item.summary, sourceName: item.source.name, sourceUrl: detail.links.original, sourceIconUrl: null, firstParty: true, publishedAt: at, available });
 /** A daily whose one entry was withdrawn: its highlights are only the reports a thin issue is filled with. */
@@ -43,20 +53,35 @@ const leadless = (): ReportDetail => ({ ...report("daily"), key: "2026-10-05", l
   sections: [{ label: "模型", summary: null, items: [citation(false)] }], highlights: [{ ...citation(true), itemId: "metadata-pick", title: "同一时段值得一看的报道" }] });
 const report = (kind: ReportKind): ReportDetail => ({ kind, key: kind === "daily" ? "2026-10-04" : kind === "weekly" ? "2026-W40" : "2026-10", issueNumber: 1, title: `${SITE.name} 测试刊物`, generatedAt: at, lead: { title: "本期已验证的重要变化", leadParagraph: "本期的导读与依据。" }, leadItemId: item.id, overview: null, highlights: [citation(true)], sections: [], flashes: [], cover: null, metrics: {}, readingMinutes: 1, prev: null, next: null, mentions: [] });
 const story: StoryDetail = { publicId: "metadata-story", title: "测试事件的最新进展", status: "settled", reportCount: 1, sourceCount: 1, firstReportAt: at, latestAt: at, digest: "当前可核实的事件综述。", digestUpdatedAt: "2026-10-04T09:00:00.000Z", summary: null, excerpt: null, latest: null, latestReport: null, whyHot: { participants48h: 0, newParticipants6h: 0, recentReports24h: 0, observationComplete: true, rank: null }, developments: [], officialReports: [], timeline: [{ id: item.id, title: item.title, summary: item.summary, source: { name: item.source.name, firstParty: true }, channel: "news", x: null, publishedAt: at, selected: true }], heat: [], related: [], topics: [], mentions: [] };
-/** The same event once a second report joined it. */
+/** Multiple reports from the same source still stay noindex. */
+const sameSourceStory: StoryDetail = { ...story, publicId: "metadata-story-same-source", reportCount: 3, sourceCount: 1 };
+/** The same event once a second distinct source joined it. */
 const severalReports: StoryDetail = { ...story, publicId: "metadata-story-several", reportCount: 2, sourceCount: 2 };
+const topicPage = (pageNum: number): TopicPage => ({
+  topic: { slug: "openai", name: "OpenAI", group: "company", groupName: "公司", definition: "OpenAI 最新动态。", brand: null, total: 45, poolTotal: 60, recent: 5, latest: { title: item.title, at }, indexable: true },
+  modules: {},
+  items: [item],
+  tagTopics: {},
+  page: pageNum,
+  pageCount: 3,
+  pageSize: 20,
+});
 let web: WebServer;
 const api = createServer((req, res) => {
   const url = new URL(req.url!, "http://local");
-  const path = url.pathname;
+  // English pages ask the English answers: the fixtures stand for them too.
+  const path = url.pathname.replace(/^\/api\/site\/en\//, "/api/site/");
   res.setHeader("Content-Type", "application/json");
   const send = (value: unknown) => res.end(JSON.stringify(value));
-  if (path === "/api/site/meta") return send({ changelogVersion: "fixture" });
+  if (path === "/api/health") return send({ ok: true });
+  if (path === "/api/site/hot") return send({ computedAt: at, windowHours: 48, entries: [] });
   if (path === "/api/site/timeline") return send({ filters: readFilters(url.searchParams), cards: [{ key: item.id, anchorAt: at, item, group: null }], nextCursor: null, hot: null, dayCounts: { "2026-10-04": 1 } });
   if (path === "/api/site/pool") return send({ filters: { ...readFilters(url.searchParams), q: url.searchParams.get("q"), tab: url.searchParams.get("tab") ?? "time" }, items: [item], page: Number(url.searchParams.get("page") ?? 1), pageCount: 3, total: 100, todayCount: 1, freshness: at });
+  if (path === "/api/site/topics/openai") return send(topicPage(Number(url.searchParams.get("page") ?? 1)));
   const article = /^\/api\/site\/items\/([^/]+?)(?:\/original)?$/.exec(path)?.[1];
   if (article && details[article]) return send(details[article]);
   if (path === `/api/site/stories/${story.publicId}`) return send(story);
+  if (path === `/api/site/stories/${sameSourceStory.publicId}`) return send(sameSourceStory);
   if (path === `/api/site/stories/${severalReports.publicId}`) return send(severalReports);
   const match = /^\/api\/site\/reports\/(daily|weekly|monthly)\/(.+)$/.exec(path);
   if (match) {
@@ -83,6 +108,22 @@ const organization = () => ({ "@type": "Organization", "@id": `${web.origin}/#or
 function structured($: cheerio.CheerioAPI): Array<Record<string, unknown>> {
   return $("script[type='application/ld+json']").toArray().flatMap((node) => JSON.parse($(node).text()));
 }
+
+test("feed navigation in both languages shares the same functional links across referral addresses", async () => {
+  for (const locale of ENGLISH ? ["", "/en"] : [""]) {
+    for (const [route, query] of [["/", "tag=Agent"], ["/all", "q=model&tab=relevance&tag=Agent&page=2"]] as const) {
+      const path = (route === "/" ? locale || "/" : locale + route) + "?" + query;
+      const links = async (address: string) => {
+        const $ = await page(address);
+        return $("main a[href]").toArray().map(el => $(el).attr("href"));
+      };
+      const expected = await links(path);
+      assert(expected.some(href => href?.includes("category=")), path);
+      if (route === "/all") assert(expected.some(href => href?.includes("page=3") && href.includes("q=model")), path);
+      assert.deepEqual(await links(path + "&utm_source=newsletter&from=reader"), expected, path);
+    }
+  }
+});
 
 test("filtered feeds keep their exact content address but leave indexing to the public landing pages", async () => {
   for (const base of ["/", "/all"]) for (const query of ["channel=news", "category=l1-l2", "tag=Layer2", "channel=x&category=defi&tag=Layer2"]) {
@@ -112,9 +153,22 @@ test("全部动态's later pages leave search to its first page and keep their l
   assert.ok($("main").text().includes(item.title), "the page itself is unchanged");
 });
 
-test("an event page stands in search once it gathers more than one report", async () => {
+test("topic archive pages leave search to the topic's first page while keeping their links followed", async () => {
+  const first = await page("/topics/openai");
+  assert.equal(first("meta[name=robots]").attr("content"), "max-image-preview:large");
+  assert.equal(first("link[rel=canonical]").attr("href"), `${web.origin}/topics/openai`);
+  const second = await page("/topics/openai/page/2");
+  assert.equal(second("meta[name=robots]").attr("content"), "noindex, follow");
+  assert.equal(second("link[rel=canonical]").attr("href"), `${web.origin}/topics/openai/page/2`);
+  assert.ok(second("main").text().includes(item.title), "the archive page still renders its reports");
+});
+
+test("an event page stands in search once covered by at least two distinct sources", async () => {
   const single = await page(`/story/${story.publicId}`);
   assert.equal(single("meta[name=robots]").attr("content"), "noindex, follow", "one report: its own article page stands for it");
+  const sameSource = await page(`/story/${sameSourceStory.publicId}`);
+  assert.equal(sameSource("meta[name=robots]").attr("content"), "noindex, follow", "multiple reports from one source: stay on their articles");
+  assert.equal(structured(sameSource).find((entry) => entry["@type"] === "NewsArticle"), undefined);
   const several = await page(`/story/${severalReports.publicId}`);
   assert.equal(several("meta[name=robots]").attr("content"), "max-image-preview:large");
   assert.equal(several("meta[name=googlebot]").length, 0);
@@ -169,8 +223,8 @@ test("an issue's date reads as Chinese readers write it, across months and years
 test("a report without an edited lead uses only a still-public visible highlight", () => {
   // An issue's highlights are among its entries; the ones a thin daily is filled with never head it (above).
   const r = { ...report("weekly"), lead: null, highlights: [citation(false), citation(true)], sections: [{ label: "模型", summary: null, items: [citation(false), citation(true)] }] };
-  assert.match(reportLd(r, "/weekly/2026-W40", "导读").headline, new RegExp(item.title));
-  assert.doesNotMatch(reportLd(r, "/weekly/2026-W40", "导读").headline, /已撤下/);
+  assert.match(reportLd(r, "/weekly/2026-W40", "导读", "zh").headline, new RegExp(item.title));
+  assert.doesNotMatch(reportLd(r, "/weekly/2026-W40", "导读", "zh").headline, /已撤下/);
 });
 
 test("the homepage ties the founder to every public profile the site lists", async () => {
@@ -192,7 +246,20 @@ test("article metadata names its publisher, has a representative image and a dat
   const undated = structured(await page("/items/metadata-undated")).find((entry) => entry["@type"] === "NewsArticle")!;
   assert.equal(undated.datePublished, "2026-10-04T07:30:00.000Z");
   const modified = "2026-10-04T10:00:00.000Z";
-  assert.equal(articleLd({ path: "/items/test", headline: "更正", modifiedAt: modified }).dateModified, modified);
+  assert.equal(articleLd({ locale: "zh", path: "/items/test", headline: "更正", modifiedAt: modified }).dateModified, modified);
+});
+
+test("an article uses the original calendar date in the byline, sidebar and structured metadata", async () => {
+  const path = "/items/metadata-date-only";
+  for (const prefix of ENGLISH ? ["", "/en"] : [""]) {
+    for (const suffix of ["", "/original"]) {
+      const $ = await page(prefix + path + suffix);
+      const dates = $("time").toArray().map((element) => [$(element).attr("datetime"), $(element).text().trim()]);
+      assert.deepEqual(dates, [["2026-10-04", "2026-10-04"], ["2026-10-04", "2026-10-04"]]);
+      const article = structured($).find((entry) => entry["@type"] === "NewsArticle")!;
+      assert.equal(article.datePublished, "2026-10-04");
+    }
+  }
 });
 
 test("an article whose own text is a summary's worth asks only Google not to index it", async () => {
@@ -210,16 +277,80 @@ test("an article whose own text is a summary's worth asks only Google not to ind
   assert.equal(hidden("meta[name=googlebot]").length, 0, "robots already covers Google");
 });
 
+test("HTML and navigation keep a temporary English-title noindex for at most a minute", { skip: ENGLISH === null }, async () => {
+  const cases = [
+    [`/en/items/${item.id}`, true, true],
+    [`/en/items/${item.id}/original`, true, true],
+    [`/en/story/${severalReports.publicId}`, true, true],
+    ...(["daily", "weekly", "monthly"] as const).map((kind) => [`/en/${kind}/${report(kind).key}`, true, true] as const),
+    [`/en/daily/${leadless().key}`, false, false], // The issue date stands on its own.
+    [`/en/story/${sameSourceStory.publicId}`, false, true],
+    ["/en/items/metadata-hidden", false, true],
+    ["/en/items/metadata-english", false, false],
+    [`/items/${item.id}`, false, false],
+  ] as const;
+  for (const [path, waiting, noindex] of cases) {
+    for (const suffix of ["", ".data"]) {
+      const response = await fetch(web.origin + path + suffix);
+      assert.equal(response.status, 200, path);
+      const seconds = Number(response.headers.get("Cache-Control")?.match(/s-maxage=(\d+)/)?.[1]);
+      assert.ok(seconds > 0 && (waiting ? seconds <= 60 : seconds > 60), `${path}${suffix}: ${seconds}`);
+      if (!suffix) {
+        const $ = cheerio.load(await response.text());
+        assert.equal($("meta[name=robots]").attr("content")?.includes("noindex"), noindex, path);
+      } else await response.arrayBuffer();
+    }
+  }
+});
+
+test("English pages share the English cards; Chinese pages keep theirs", { skip: ENGLISH === null }, async () => {
+  const image = ($: cheerio.CheerioAPI) => $('meta[property="og:image"]').attr("content");
+  const english = await page(`/en/items/${item.id}`);
+  assert.equal(image(english), `${web.origin}/og/en/items/${item.id}.png`);
+  assert.equal(structured(english).find((entry) => entry["@type"] === "NewsArticle")!.image, `${web.origin}/og/en/items/${item.id}.png`);
+  assert.equal(image(await page("/en")), `${web.origin}/og/en/site.png`);
+  const story_ = await page(`/en/story/${story.publicId}`);
+  assert.equal(structured(story_).find((entry) => entry["@type"] === "CollectionPage")!.image, `${web.origin}/og/en/stories/${story.publicId}.png`);
+  assert.equal(image(await page(`/items/${item.id}`)), `${web.origin}/og/items/${item.id}.png`);
+});
+
 test("story metadata describes the visible collection, current summary and report list", async () => {
   const $ = await page(`/story/${story.publicId}`);
   const collection = structured($).find((entry) => entry["@type"] === "CollectionPage")!;
   assert.ok(collection);
   assert.equal(collection.name, story.title);
   assert.equal(collection.description, story.digest);
+  assert.equal(collection.image, `${web.origin}/og/stories/${story.publicId}.png`);
   assert.equal(collection.dateModified, story.digestUpdatedAt);
   assert.equal("datePublished" in collection, false);
   assert.deepEqual(collection.publisher, organization());
   const list = collection.mainEntity as { itemListElement: Array<{ name: string }> };
   assert.deepEqual(list.itemListElement.map((entry) => entry.name), [item.title]);
   assert.ok($("main").text().includes(story.digest!));
+  assert.equal(structured($).find((entry) => entry["@type"] === "NewsArticle"), undefined, "a single-report noindex story does not emit a NewsArticle");
+
+  const several = await page(`/story/${severalReports.publicId}`);
+  const article = structured(several).find((entry) => entry["@type"] === "NewsArticle")!;
+  assert.ok(article, "an indexable story with a digest emits a NewsArticle dated by its digest");
+  assert.equal(article.headline, severalReports.title);
+  assert.equal(article.datePublished, severalReports.digestUpdatedAt);
+  assert.equal(article.image, `${web.origin}/og/stories/${severalReports.publicId}.png`);
+});
+
+test("entry pages keep one accessible heading each and distinct metadata across agent tabs", async () => {
+  for (const path of ["/", "/all", "/hot", `/items/${item.id}`, "/items/metadata-xpost"]) {
+    const $ = await page(path);
+    assert.equal($("h1").length, 1, `${path}: exactly one h1`);
+    assert.ok($("h1").text().trim().length > 0, `${path}: non-empty h1`);
+    assert.equal($("h1").closest(".hidden").length, 0, `${path}: h1 must not sit inside display:none on mobile`);
+  }
+  const article = structured(await page(`/items/${item.id}`)).find((entry) => entry["@type"] === "NewsArticle")!;
+  assert.ok(Array.isArray(article.articleSection) && article.articleSection.length > 0, "article carries section metadata");
+
+  const [agentDefault, agentRss, agentApi] = await Promise.all([page("/agent"), page("/agent?tab=rss"), page("/agent?tab=api")]);
+  const titles = [agentDefault("title").text(), agentRss("title").text(), agentApi("title").text()];
+  assert.equal(new Set(titles).size, 3, `each agent tab keeps a distinct title: ${titles.join(" | ")}`);
+  const descriptions = [agentDefault("meta[name=description]").attr("content"), agentRss("meta[name=description]").attr("content"), agentApi("meta[name=description]").attr("content")];
+  assert.equal(new Set(descriptions).size, 3, "each agent tab keeps a distinct description");
+  assert.ok(structured(agentRss).some((entry) => entry["@type"] === "BreadcrumbList"));
 });

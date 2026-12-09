@@ -5,7 +5,7 @@
 import type { z } from "zod";
 import type { ModelPreset } from "@aihot/contracts/site-config";
 import { PRESETS } from "@aihot/site/models";
-import { config, credential } from "../config.ts";
+import { credential, modelCallsEnabled } from "../config.ts";
 import { sha256 } from "../lib/ids.ts";
 import {
   assertAccepted, failureKind, logicalKeyFor, ModelOutputError, ModelUnavailableError, paidRequest, ProviderRejectedError, receiptState, rejectReceivedResponse,
@@ -111,9 +111,17 @@ export function escapeControlCharsInStrings(json: string): string {
   return out;
 }
 
-function isConnectFailure(error: unknown): boolean {
-  const code = (error as { cause?: { code?: string } })?.cause?.code ?? (error as { code?: string })?.code;
-  return ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED"].includes(code ?? "");
+export function rejectConnectFailure(error: unknown): never {
+  if (isConnectFailure(error)) throw new ProviderRejectedError(`connect failed: ${String(error)}`, null, true);
+  throw error;
+}
+
+export function isConnectFailure(error: unknown): boolean {
+  const cause = (error as Error)?.cause ?? error;
+  if (cause instanceof AggregateError) return cause.errors.length > 0 && cause.errors.every(isConnectFailure);
+  const connection = cause as NodeJS.ErrnoException | undefined;
+  return (connection?.code === "ETIMEDOUT" && connection.syscall === "connect") ||
+    ["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT", "CERT_HAS_EXPIRED"].includes(connection?.code ?? "");
 }
 
 function requestFor<S extends z.ZodType>(opts: ChatJsonOptions<S>, spec: ModelSpec) {
@@ -165,7 +173,7 @@ export async function chatJson<S extends z.ZodType>(opts: ChatJsonOptions<S>): P
 async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit = false, fallbackFor?: string): Promise<ChatJsonResult<z.infer<S>>> {
   const spec = MODELS[opts.model];
   if (!spec) throw new Error(`Unknown model ${opts.model}`);
-  if (!config.modelCallsEnabled) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");
+  if (!modelCallsEnabled()) throw new ModelUnavailableError("Model calls are disabled (MODEL_CALLS_ENABLED=false)");
   const baseUrl = credential("models", spec.baseUrlEnv);
   const apiKey = credential("models", spec.apiKeyEnv);
   if (!baseUrl || !apiKey || !spec.model) throw new ModelUnavailableError(`Model ${opts.model} is not configured (${spec.baseUrlEnv}, ${spec.apiKeyEnv}${spec.key === "default" ? ", LLM_MODEL" : ""})`);
@@ -175,11 +183,12 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
   let permit: CircuitPermit;
   // Some compatible gateways discard system messages (verified with production prompts).
   const prependSystem = spec.systemInUser && opts.system;
+  const baseUserContent = typeof opts.user === "string" || Array.isArray(opts.user) ? opts.user : userText;
   const userContent = prependSystem
-    ? typeof opts.user === "string"
-      ? `${opts.system}\n\n${opts.user}`
-      : [{ type: "text", text: opts.system }, ...opts.user]
-    : opts.user;
+    ? typeof baseUserContent === "string"
+      ? `${opts.system}\n\n${baseUserContent}`
+      : [{ type: "text", text: opts.system }, ...baseUserContent]
+    : baseUserContent;
   const body: Record<string, unknown> = {
     model: spec.model,
     messages: [
@@ -222,6 +231,10 @@ async function chatOnce<S extends z.ZodType>(opts: ChatJsonOptions<S>, circuit =
         if (!json || typeof json !== "object" || Array.isArray(json)) throw new Error("Expected a response object");
       } catch {
         json = { unparsable: text.slice(0, 20000) };
+      }
+      const finishReason = (json.choices as Array<{ finish_reason?: string }> | undefined)?.[0]?.finish_reason;
+      if (finishReason === "content_filter" || finishReason === "sensitive") {
+        throw new ProviderRejectedError(`${spec.service} finish_reason=${finishReason}: content_filter`, 200, false, false);
       }
       const usage = (json.usage as Record<string, unknown> | undefined) ?? null;
       return {

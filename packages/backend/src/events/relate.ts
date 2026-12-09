@@ -46,8 +46,14 @@ export interface CandidateView {
   factTitle: string;
   /** Reports already attached to the fact. */
   members: number;
-  /** The fact that started its story: developments attach only here (no chaining through developments). */
+  /** The fact that started its story: a development attaches here. */
   storyRoot: boolean;
+  /**
+   * The fact most sources of its story report (usually its launch): a development attaches here too, and
+   * through no other fact. A development that outgrows the launch takes this place, as it takes the
+   * lead on home.
+   */
+  storyMain: boolean;
   /** Recall similarity with the query (cosine of the two embeddings, or the lexical fallback's overlap). */
   score: number;
   report: ReportView;
@@ -125,7 +131,8 @@ export function batchUser(query: ReportView, cands: CandidateView[], queryLabel 
     describeReport(report, `已公开精选阅读背景 R${i + 1}`, "（只比较信息覆盖，不是事实候选）", 2000),
     sourceText ? `【该已选报道的原文证据】\n${sourceText.slice(0, GROUP_BODY_CHARS)}\n【原文证据结束】` : null,
   ].filter(Boolean).join("\n")).join("\n\n");
-  return `${describeReport(query, queryLabel)}\n\n${list}${background ? `\n\n${background}` : ""}\n\n${queryLabel}与每个候选的关系是什么？${background ? "同时比较所有已公开精选内容，判断新增价值；无事实候选时 decisions=[]。" : ""}`;
+  const context = [list, background, describeReport(query, queryLabel)].filter(Boolean).join("\n\n");
+  return `${context}\n\n${queryLabel}与每个候选的关系是什么？${background ? "同时比较所有已公开精选内容，判断新增价值；无事实候选时 decisions=[]。" : ""}`;
 }
 
 export function pairUser(a: ReportView, b: ReportView): string {
@@ -157,9 +164,12 @@ export function sameOccurrence(cands: CandidateView[], verdicts: Map<number, Ver
     .sort((a, b) => (verdicts.get(b.factId)!.confidence - verdicts.get(a.factId)!.confidence) || (b.score - a.score));
 }
 
-/** The story a development joins: the most similar candidate that is its story's root occurrence. */
+/** A development attaches to its story through the fact the story started with or the one it is mostly about. */
+export const developmentAnchor = (c: CandidateView) => c.storyRoot || c.storyMain;
+
+/** The story a development joins: the most similar candidate that anchors its story. */
 export function storyForDevelopment(cands: CandidateView[], verdicts: Map<number, Verdict>): CandidateView | null {
-  return cands.filter((c) => c.storyRoot && verdicts.get(c.factId)?.relation === "SAME_STORY").sort((a, b) => b.score - a.score)[0] ?? null;
+  return cands.filter((c) => developmentAnchor(c) && verdicts.get(c.factId)?.relation === "SAME_STORY").sort((a, b) => b.score - a.score)[0] ?? null;
 }
 
 /** A discussion post counts for a fact it reports, or one it clearly reacts to. */

@@ -7,12 +7,14 @@
 // A discussion post is also compared with the posts already attached to a fact that still count for
 // its heat (recallFactsByPosts): posts about one happening paraphrase each other more closely than
 // they paraphrase its reports.
+import { shared } from "../lib/cache.ts";
 import { sql } from "../db.ts";
 import { beijingDate } from "@aihot/contracts/time";
 import { sha256 } from "../lib/ids.ts";
+import { quotedTweetId } from "../content/posts.ts";
 import { embeddingsAvailable, ensureEmbeddings } from "../providers/embeddings.ts";
 import { GROUP_BODY_CHARS, lexicalSimilarity, reportText, signalText, type CandidateView, type ReportView, type ReadingContext } from "./relate.ts";
-import { groupingEvidenceCondition, ownFactEvidenceCondition, seatedCondition, selectedCondition } from "../publication/scope.ts";
+import { latestCompositeCondition, groupingEvidenceCondition, ownFactEvidenceCondition, seatedCondition, selectedCondition } from "../publication/scope.ts";
 import { pickRepresentative, REPRESENTATIVE_COLUMNS, type RepresentativeIdentity, type RepresentativeRow } from "../publication/representative.ts";
 
 /** Reports discovered this recently are candidates (keyed on discovery, so an old page found today still meets its peers). */
@@ -48,8 +50,24 @@ export const rootFactOf = (story: ReturnType<typeof sql> | number) => sql`(
   ORDER BY coalesce(q.published_at, q.discovered_at), y.id
   LIMIT 1)`;
 
-/** Reports of the recall window that belong to a live fact. */
-async function recallPool(): Promise<PoolRow[]> {
+/**
+ * The fact a story is mostly about: the one the most sources report, the earliest on a tie, over the
+ * same eligible reports. A launch is often not where its story started (a leak, a hands-on post, or a
+ * listing whose page gives only a date came earlier), yet its listings, evaluations and day-one support
+ * are developments of the launch: they attach here as well as to the root. Home and the daily also
+ * lead with the fact most sources report, counted within their own day or issue.
+ */
+export const mainFactOf = (story: ReturnType<typeof sql> | number) => sql`(
+  SELECT y.id FROM facts y
+  JOIN fact_articles z ON z.fact_id = y.id AND z.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`z.article_id`)}
+  JOIN publications q ON q.article_id = z.article_id
+  WHERE y.story_id = ${story}
+  GROUP BY y.id
+  ORDER BY count(DISTINCT q.source_id) DESC, min(coalesce(q.published_at, q.discovered_at)), y.id
+  LIMIT 1)`;
+
+/** Overlapping decisions share this read. Each later decision sees committed withdrawals and editor moves. */
+const recallPool = shared<void, PoolRow[]>(() => "recallPool", async () => {
   // Correlate the analysis lookup with articles so its discovery window is applied first.
   return sql<PoolRow[]>`
     SELECT fa.article_id, fa.fact_id, f.story_id, f.title AS fact_title, coalesce(p.revision, 0) AS revision
@@ -58,8 +76,8 @@ async function recallPool(): Promise<PoolRow[]> {
     JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
     JOIN articles a ON a.id = fa.article_id
     LEFT JOIN publications p ON p.article_id = a.id
-    WHERE fa.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`a.id`)} AND a.discovered_at > now() - make_interval(days => ${RECALL_DAYS})`;
-}
+    WHERE fa.role IN ('primary', 'report') AND NOT ${latestCompositeCondition(sql`a.id`)} AND p.visibility IS DISTINCT FROM 'withdrawn' AND a.discovered_at > now() - make_interval(days => ${RECALL_DAYS})`;
+});
 
 /**
  * Discussion posts attached to a live fact (the one their attaching decision named) whose source time
@@ -119,7 +137,33 @@ async function postTexts(ids: string[]): Promise<Map<string, string>> {
 // (and stored) again. Grouping is serial, so one process holds the whole window. They are kept as
 // Float32Array, the precision the embeddings table stores (real[]), so a vector straight from the
 // provider and the same vector read back later give the same cosine.
-const vectorCache = new Map<string, { hash: string; vector: Float32Array; revision?: number }>();
+type CachedVector = { hash: string; vector: Float32Array; revision?: number };
+
+export class RecallVectors {
+  private readonly entries = new Map<string, CachedVector>();
+  private readonly limit: number;
+  constructor(limit = 15_000) { this.limit = limit; }
+
+  get(id: string) {
+    const hit = this.entries.get(id);
+    if (hit) {
+      this.entries.delete(id);
+      this.entries.set(id, hit);
+    }
+    return hit;
+  }
+
+  put(id: string, hash: string, values: number[], revision?: number) {
+    const norm = Math.sqrt(values.reduce((sum, x) => sum + x * x, 0));
+    const vector = Float32Array.from(values, x => norm ? x / norm : 0);
+    this.entries.delete(id);
+    if (this.entries.size >= this.limit) this.entries.delete(this.entries.keys().next().value!);
+    this.entries.set(id, { hash, vector, revision });
+    return vector;
+  }
+}
+
+const vectorCache = new RecallVectors();
 
 export async function vectorsFor(items: Array<{ id: string; text: string; revision?: number }>): Promise<Map<string, Float32Array>> {
   const out = new Map<string, Float32Array>();
@@ -137,12 +181,10 @@ export async function vectorsFor(items: Array<{ id: string; text: string; revisi
     for (const m of missing) {
       const v = got.get(m.id);
       if (!v) continue;
-      const vector = Float32Array.from(v);
-      vectorCache.set(m.id, { hash: m.hash, vector, revision: m.revision });
+      const vector = vectorCache.put(m.id, m.hash, v, m.revision);
       out.set(m.id, vector);
     }
   }
-  if (vectorCache.size > 30_000) vectorCache.clear();
   return out;
 }
 
@@ -151,11 +193,20 @@ export function cosine32(a: Float32Array, b: Float32Array): number {
   if (a.length !== b.length) return 0;
   let dot = 0, na = 0, nb = 0;
   for (let i = 0; i < a.length; i++) {
-    dot += a[i]! * b[i]!;
-    na += a[i]! * a[i]!;
-    nb += b[i]! * b[i]!;
+    const x = a[i]!, y = b[i]!;
+    dot += x * y;
+    na += x * x;
+    nb += y * y;
   }
   return na && nb ? dot / Math.sqrt(na * nb) : 0;
+}
+
+/** RecallVectors has already normalized both vectors. */
+function dot32(a: Float32Array, b: Float32Array): number {
+  if (a.length !== b.length) return 0;
+  let dot = 0;
+  for (let i = 0; i < a.length; i++) dot += a[i]! * b[i]!;
+  return dot;
 }
 
 /** The lexical fallback's bar: shared bigrams are not on the cosine scale, so it has its own. */
@@ -177,7 +228,7 @@ async function similarReports(queryId: string, queryText: string, pool: Array<{ 
     // text hash still avoids paying again when a revision changed only non-text public fields.
     const ids = [...new Set(pool.map((r) => r.article_id))];
     const revisions = new Map(pool.map((r) => [r.article_id, r.revision]));
-    // Keep this call's hits even if loading new vectors clears the process cache.
+    // Keep this call's hits even if loading new vectors evicts them from the process cache.
     const cached = new Map<string, Float32Array>();
     const uncached = ids.filter((id) => {
       const hit = vectorCache.get(id);
@@ -192,12 +243,16 @@ async function similarReports(queryId: string, queryText: string, pool: Array<{ 
       for (const r of pool) {
         const v = fresh.get(r.article_id) ?? cached.get(r.article_id);
         if (!v) continue;
-        const s = cosine32(mine, v);
+        const s = dot32(mine, v);
         if (s >= minScore) scores.set(r.article_id, s);
       }
     }
   }
   return scores;
+}
+
+export function similarSignalPosts(id: string, text: string, posts: Array<{ article_id: string; revision: number }>, minScore: number) {
+  return similarReports(id, text, posts, minScore, postTexts);
 }
 
 /** The best report of each fact counts; boosted facts (quoted/replied-to posts) are always included. */
@@ -254,7 +309,8 @@ export async function recallSelectedBackground(queryId: string, queryText: strin
 
 /**
  * What the judge sees of a candidate fact: its representative report (first-party first, else the
- * earliest), its size, and whether it started its story (rootFactOf).
+ * earliest), its size, and whether it started its story (rootFactOf) or is what its story is mostly
+ * about (mainFactOf).
  */
 export async function candidateViews(recalled: Recalled[]): Promise<CandidateView[]> {
   if (recalled.length === 0) return [];
@@ -265,11 +321,12 @@ export async function candidateViews(recalled: Recalled[]): Promise<CandidateVie
   const [rows, selectedRows] = await Promise.all([sql<{
     fact_id: number; story_id: number; fact_title: string; subject: string | null; action: string | null; object: string | null; occurred_at: Date | null;
     title: string; summary: string | null; source: string; first_party: boolean; at: Date | null; publicationTime: string | null; members: number; root_fact_id: number;
+    main_fact_id: number;
   }[]>`
     SELECT DISTINCT ON (fa.fact_id) fa.fact_id, f.story_id, f.title AS fact_title, f.subject, f.action, f.object, f.occurred_at,
            p.title, p.summary, s.name AS source, (s.tier = 'T1') AS first_party, p.published_at AS at, a.publication_time AS "publicationTime",
            (SELECT count(*) FROM fact_articles x WHERE x.fact_id = fa.fact_id AND x.role IN ('primary', 'report') AND ${groupingEvidenceCondition(sql`x.article_id`)}) AS members,
-           ${rootFactOf(sql`f.story_id`)} AS root_fact_id
+           ${rootFactOf(sql`f.story_id`)} AS root_fact_id, ${mainFactOf(sql`f.story_id`)} AS main_fact_id
     FROM fact_articles fa
     JOIN facts f ON f.id = fa.fact_id
     JOIN publications p ON p.article_id = fa.article_id
@@ -298,6 +355,7 @@ export async function candidateViews(recalled: Recalled[]): Promise<CandidateVie
       factTitle: row.fact_title,
       members: Number(row.members),
       storyRoot: Number(row.root_fact_id) === r.factId,
+      storyMain: Number(row.main_fact_id) === r.factId,
       score: r.score,
       selected: selected !== null,
       selectedReport: selected ? { title: selected.title, summary: selected.summary, source: selected.source, firstParty: selected.first_party, at: selected.at, publicationTime: selected.publicationTime } : null,
@@ -315,29 +373,42 @@ export const CARD_DAYS = 7;
 export type CardRow = ReportView & { article_id: string; revision: number; source_id: string; fact_id: number | null; story_id: number | null; score: number };
 
 /** The cards around `at`, closest first: every card a reader sees, with or without a fact (cards.ts). */
+const CARD_COLUMNS = sql`p.article_id, p.revision, p.source_id, p.fact_id, f.story_id, p.title, p.summary, s.name AS source, (s.tier = 'T1') AS "firstParty",
+      p.published_at AS at, a.publication_time AS "publicationTime"
+    FROM publications p JOIN articles a ON a.id = p.article_id JOIN sources s ON s.id = p.source_id LEFT JOIN facts f ON f.id = p.fact_id`;
+
+const cardOf = (c: Omit<CardRow, "score">, score: number): CardRow =>
+  ({ ...c, fact_id: c.fact_id === null ? null : Number(c.fact_id), story_id: c.story_id === null ? null : Number(c.story_id), score });
+
+/** The cards of the given sources inside one fact: grouping already found them the same news. */
+export async function factCards(queryId: string, factId: number, only: string[]): Promise<CardRow[]> {
+  const rows = await sql<Omit<CardRow, "score">[]>`
+    SELECT ${CARD_COLUMNS} WHERE ${seatedCondition(new Date())} AND p.article_id <> ${queryId} AND p.fact_id = ${factId} AND p.source_id = ANY(${only})`;
+  return rows.map((c) => cardOf(c, 1));
+}
+
 export async function recallCards(queryId: string, queryText: string, at: Date, ownFact: number | null, sources: { skip?: string[]; only?: string[] }, minScore: number, top: number): Promise<CardRow[]> {
   const pool = await sql<Omit<CardRow, "score">[]>`
-    SELECT p.article_id, p.revision, p.source_id, p.fact_id, f.story_id, p.title, p.summary, s.name AS source, (s.tier = 'T1') AS "firstParty",
-      p.published_at AS at, a.publication_time AS "publicationTime"
-    FROM publications p JOIN articles a ON a.id = p.article_id JOIN sources s ON s.id = p.source_id LEFT JOIN facts f ON f.id = p.fact_id
+    SELECT ${CARD_COLUMNS}
     WHERE ${seatedCondition(new Date())} AND p.article_id <> ${queryId}
       AND p.timeline_at BETWEEN ${new Date(at.getTime() - CARD_DAYS * 86_400_000)} AND ${new Date(at.getTime() + CARD_DAYS * 86_400_000)}
       AND (${ownFact}::bigint IS NULL OR p.fact_id IS DISTINCT FROM ${ownFact}::bigint)
       ${sources.skip?.length ? sql`AND NOT p.source_id = ANY(${sources.skip})` : sql``}
       ${sources.only ? sql`AND p.source_id = ANY(${sources.only})` : sql``}`;
   const scores = await similarReports(queryId, queryText, pool, minScore);
-  return pool.filter((c) => scores.has(c.article_id)).map((c) => ({ ...c, fact_id: c.fact_id === null ? null : Number(c.fact_id), story_id: c.story_id === null ? null : Number(c.story_id), score: scores.get(c.article_id)! }))
+  return pool.filter((c) => scores.has(c.article_id)).map((c) => cardOf(c, scores.get(c.article_id)!))
     .sort((x, y) => y.score - x.score).slice(0, top);
 }
 
 /** The live fact another report of the same page, or the X post this one replies to or quotes, belongs to. */
-export async function relatedPosts(a: { id: string; url: string; x_post: { replyTo?: string | null; quoted?: { url?: string } | null } | null }): Promise<{ sameUrl: PoolRow | null; referenced: PoolRow[] }> {
+export async function relatedPosts(a: { id: string; url: string; x_post: { replyTo?: string | null; quoted?: { tweetId?: string | null; url?: string } | null } | null }): Promise<{ sameUrl: PoolRow | null; referenced: PoolRow[] }> {
   const [sameUrl] = await sql<PoolRow[]>`
     SELECT fa.article_id, fa.fact_id, f.story_id, f.title AS fact_title
     FROM articles b JOIN fact_articles fa ON fa.article_id = b.id AND fa.role IN ('primary', 'report')
     JOIN facts f ON f.id = fa.fact_id JOIN stories st ON st.id = f.story_id AND st.merged_into IS NULL
     WHERE b.url = ${a.url} AND b.id <> ${a.id} AND ${groupingEvidenceCondition(sql`fa.article_id`)} ORDER BY fa.created_at LIMIT 1`;
-  const ids = [a.x_post?.replyTo ?? null, a.x_post?.quoted?.url ? (/\/status\/(\d+)/.exec(a.x_post.quoted.url)?.[1] ?? null) : null].filter((x): x is string => !!x);
+  const quotedId = quotedTweetId(a.x_post);
+  const ids = [a.x_post?.replyTo ?? null, quotedId].filter((x): x is string => !!x);
   const referenced = ids.length
     ? await sql<PoolRow[]>`
         SELECT fa.article_id, fa.fact_id, f.story_id, f.title AS fact_title

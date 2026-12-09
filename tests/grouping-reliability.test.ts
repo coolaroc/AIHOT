@@ -38,7 +38,7 @@ const embeddings = await embeddingsStub();
 let factId: number;
 
 async function report(suffix: string, composite = false) {
-  const { articleId } = await upsertMaterial({ sourceId, url: `https://example.org/group-${T}/${suffix}`, title: `新模型发布${T}`, bodyText: "今日发布新模型和价格。", bodyStatus: "ok", via: "fetch", publishedAt: new Date() });
+  const { articleId } = await upsertMaterial({ sourceId, url: `https://example.org/group-${T}/${suffix}`, title: `新模型发布${T}`, bodyText: "今日发布新模型和价格。", bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000) });
   await sql`INSERT INTO analyses (article_id,input_revision,origin,relevance,category,title_zh,summary_zh,score,selected,output)
     VALUES (${articleId},1,'rule','pass','ai-models',${`新模型发布${T} ${suffix}`},${`新模型发布和价格${T} ${suffix}`},80,true,${sql.json({ scope: composite ? "composite" : "single", fact: { title: "新模型发布", subject: "实验室", action: "发布", object: "模型" } })})`;
   await sql`UPDATE articles SET processing_state='analyzed' WHERE id=${articleId}`;
@@ -190,7 +190,7 @@ test("primary timeout continues through the backup; two timeouts wait for releas
 });
 
 /** The sweep's jobs, queued a minute ago: the fetch's `start_after <= now` holds even when the VM's clock steps back (on the CI VMs by as much as 0.4 s). */
-const queuedMinuteAgo = () => sql`UPDATE pgboss.job SET start_after = start_after - interval '1 minute' WHERE name = ${QUEUES.group} AND state = 'created'`;
+const queuedMinuteAgo = () => sql`UPDATE pgboss.job SET start_after = start_after - interval '1 minute' WHERE name IN (${QUEUES.group}, ${QUEUES.groupSignal}) AND state = 'created'`;
 
 /** Ways a grouping attempt can fail to reach any model: each runs the attempt while it lasts. */
 const waits: Record<string, (attempt: () => Promise<unknown>) => Promise<void>> = {
@@ -230,15 +230,16 @@ for (const [cause, during] of Object.entries(waits)) for (const material of ["re
     await sql`UPDATE articles SET created_at=now()-interval '5 minutes' WHERE id=${id}`;
     assert.equal((await sweepUngrouped()).enqueued, 1);
     assert.equal((await sweepUngrouped()).enqueued, 0);
-    const [queued] = await sql<{ priority: number }[]>`SELECT priority FROM pgboss.job WHERE name=${QUEUES.group} AND data->>'articleId'=${id} AND state='created'`;
+    const queue = signalOnly ? QUEUES.groupSignal : QUEUES.group;
+    const [queued] = await sql<{ priority: number }[]>`SELECT priority FROM pgboss.job WHERE name=${queue} AND data->>'articleId'=${id} AND state='created'`;
     assert.equal(queued!.priority, signalOnly ? -1 : 0, "queued again in its first place");
     const boss = await getBoss();
     await queuedMinuteAgo();
-    const jobs = await boss.fetch(QUEUES.group);
+    const jobs = await boss.fetch(queue);
     assert.deepEqual(jobs.map(job => job.data), [signalOnly ? { articleId: id, signalOnly } : { articleId: id }]);
     const { verdict } = await groupArticle(id, { signalOnly });
     if (!signalOnly) assert.equal(verdict, "same-fact");
-    await boss.complete(QUEUES.group, jobs[0]!.id);
+    await boss.complete(queue, jobs[0]!.id);
     assert.equal((await sql`SELECT grouping_status FROM articles WHERE id=${id}`)[0]!.grouping_status, "complete");
   });
 }
@@ -308,7 +309,7 @@ for (const lateFailure of [false, true]) test(`an old grouping ${lateFailure ? "
   const rejected = assert.rejects(grouping);
   try {
     await asked.promise;
-    await upsertMaterial({ sourceId, url: `https://example.org/group-${T}/${suffix}`, title: `Corrected material ${T}`, bodyText: "A different product and corrected report.", bodyStatus: "ok", via: "fetch", publishedAt: new Date() });
+    await upsertMaterial({ sourceId, url: `https://example.org/group-${T}/${suffix}`, title: `Corrected material ${T}`, bodyText: "A different product and corrected report.", bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000) });
     release.open();
     await rejected;
   } finally { release.open(); globalThis.fetch = originalFetch; }
@@ -325,7 +326,7 @@ for (const change of ["revision", "regroup"] as const) test(`${change} withdraws
   await groupArticle(id);
   assert.equal((await sql`SELECT selected FROM publications WHERE article_id=${id}`)[0]!.selected, true);
   if (change === "revision") {
-    await upsertMaterial({ sourceId, url: `https://example.org/group-${T}/${suffix}`, title: `Changed original ${T}`, bodyText: "New corrected material.", bodyStatus: "ok", via: "fetch", publishedAt: new Date() });
+    await upsertMaterial({ sourceId, url: `https://example.org/group-${T}/${suffix}`, title: `Changed original ${T}`, bodyText: "New corrected material.", bodyStatus: "ok", via: "fetch", publishedAt: new Date(Date.now() - 60_000) });
   } else {
     await sql.begin(tx => requestRegroup(id, `request-${T}`, tx));
   }

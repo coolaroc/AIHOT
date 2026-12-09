@@ -27,6 +27,7 @@ afterEach(async () => {
   config.baiduPushToken = null;
   installModules([]);
   await sql`DELETE FROM settings WHERE key = 'baidu-push.state'`;
+  await sql`DELETE FROM discovery_push_state WHERE key = 'baidu-push.state'`;
 });
 
 // 10:00, 11:00 and the next day 10:00 in Beijing.
@@ -160,12 +161,12 @@ test('a revoked token or an unverified site fails the run', async () => {
   await assert.rejects(submitBaiduPush(DAY1_LATER), /400.*site error/);
 });
 
-async function material(id: string, at: string) {
-  await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES ('baidu-editorial','baidu-editorial','rss','T1','editorial') ON CONFLICT DO NOTHING`;
+async function material(id: string, at: string, source = 'baidu-editorial') {
+  await sql`INSERT INTO sources (id,name,kind,tier,participation_mode) VALUES (${source},${source},'rss','T1','editorial') ON CONFLICT DO NOTHING`;
   await sql`INSERT INTO articles (id,source_id,identity_key,url,title,published_at,timeline_at,discovered_at,updated_at)
-    VALUES (${id},'baidu-editorial',${id},${`https://example.org/${id}`},'公开报道',${at},${at},${at},${at})`;
+    VALUES (${id},${source},${id},${`https://example.org/${id}`},'公开报道',${at},${at},${at},${at})`;
   await sql`INSERT INTO publications (article_id,source_id,title,summary,url,timeline_at,discovered_at,sort_at,selected,eligible,indexable,visible_after,updated_at,channel,category)
-    VALUES (${id},'baidu-editorial','公开报道','公开摘要',${`https://example.org/${id}`},${at},${at},${at},true,true,true,${at},${at},'news','ai-models')`;
+    VALUES (${id},${source},'公开报道','公开摘要',${`https://example.org/${id}`},${at},${at},${at},true,true,true,${at},${at},'news','ai-models')`;
 }
 
 test('the report goes first, then pages that answer lasting searches, then stories and single articles, newer before older', async () => {
@@ -175,11 +176,11 @@ test('the report goes first, then pages that answer lasting searches, then stori
   await submitBaiduPush(DAY1);
   lasting = ['/about-new', '/topics/baidu-topic', '/leaderboard/prices'];
   await material('baidu-older', '2026-10-09T02:10:00Z');
-  await material('baidu-older-also', '2026-10-09T02:10:00Z');
+  await material('baidu-older-also', '2026-10-09T02:10:00Z', 'baidu-editorial-b');
   await material('baidu-newer', '2026-10-09T02:20:00Z');
-  await material('baidu-newer-also', '2026-10-09T02:20:00Z');
-  // Public ids sort against their age, so only the stories' own order puts the newer first. Each gathers two
-  // reports: a story of one has a noindex page and is never pushed.
+  await material('baidu-newer-also', '2026-10-09T02:20:00Z', 'baidu-editorial-b');
+  // Public ids sort against their age, so only the stories' own order puts the newer first. Each spans two
+  // distinct editorial sources: single-source clusters have a noindex page and are never pushed.
   const story = async (publicId: string, articles: string[], latest: string) => {
     const [row] = await sql<{ id: number }[]>`INSERT INTO stories (public_id,title,latest_at,created_at,updated_at)
       VALUES (${publicId},'事件',${latest},${latest},${latest}) RETURNING id`;
@@ -203,4 +204,19 @@ test('the report goes first, then pages that answer lasting searches, then stori
   assert.ok(at(`/story/${olderStory}`) < at('/items/baidu-newer'));
   assert.ok(at('/items/baidu-newer') < at('/items/baidu-older'));
   assert.ok(at('/items/baidu-older') < at('/about-new'), 'any other page last');
+});
+
+test('legacy Baidu state supplies the inventory and quota until the next acknowledged push', async () => {
+  let paths = ['/p/legacy'];
+  pages(() => paths);
+  const { requests } = baidu(5);
+  await submitBaiduPush(DAY1_LATER);
+  await sql`WITH moved AS (DELETE FROM discovery_push_state WHERE key = 'baidu-push.state' RETURNING key, value)
+    INSERT INTO settings (key, value) SELECT key, value || '{"day":"2026-10-09","remain":2}' FROM moved`;
+  paths = [...paths, '/p/fresh-a', '/p/fresh-b'];
+  assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'sent');
+  assert.deepEqual(requests, [[`${config.siteUrl}/p/fresh-a`, `${config.siteUrl}/p/fresh-b`]]);
+  assert.equal((await sql`SELECT 1 FROM settings WHERE key='baidu-push.state'`).length, 0);
+  await sql`INSERT INTO settings (key, value) VALUES ('baidu-push.state', '{"known":[],"day":"","remain":null}')`;
+  assert.equal((await submitBaiduPush(DAY1_LATER)).status, 'empty', 'the new copy takes precedence');
 });

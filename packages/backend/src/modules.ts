@@ -8,8 +8,11 @@ import type { z } from "zod";
 import type { MentionTarget } from "@aihot/contracts/mentions";
 import type { Brand } from "@aihot/contracts/site";
 import type { Db } from "./db.ts";
+import { notifyPublicCache } from "./lib/cache-notify.ts";
+import type { EditorialPolicy } from "./editorial/policy.ts";
 import type { QueueOptions } from "./jobs/queue.ts";
-import type { Finding } from "./notify/feishu.ts";
+import type { Finding, FollowUp } from "./lib/alerts.ts";
+import type { WantedText } from "./publication/english.ts";
 import type { Topic, TopicMember } from "./publication/topics.ts";
 
 /** A cron schedule (Asia/Shanghai), recorded in job_runs like the engine's (apps/worker/src/schedules.ts). */
@@ -71,8 +74,6 @@ export interface LlmsLines {
   topics?: string[];
   /** Sentences after the access section's opening one. */
   access?: string[];
-  /** The usage notes, after the engine's. */
-  usage?: string[];
   /** Its clients built on the Agent guide, by name: the guide's line says Agents without them read it, and that they read it too. */
   guideClients?: string[];
   /** Ways in of its own beside MCP, RSS and the API, a line each after the guide's. */
@@ -105,6 +106,8 @@ export interface SitemapEntry {
   lastmod?: Date | null;
   changefreq?: string;
   priority?: number;
+  /** Set false while content needs translation. Only registered English pages are listed. */
+  english?: boolean;
 }
 
 /**
@@ -128,6 +131,23 @@ export interface EngineHooks {
    * past its host and origin checks) or a module's own. Never awaited and must not throw.
    */
   exitServed: (exit: string, req: FastifyRequest) => void;
+  /** An unhandled server or worker failure was logged. Never awaited and must not throw. */
+  serverError: (event: ServerErrorEvent) => void;
+}
+
+export interface ServerErrorEvent {
+  source: "api" | "media" | "worker";
+  phase: "request" | "job";
+  msg: string;
+  error: unknown;
+  reqId?: string;
+  method?: string;
+  path?: string;
+  route?: string;
+  status?: number;
+  ms?: number;
+  job?: string;
+  ua?: string;
 }
 
 /** A use of sources a module declares (ServerModule.sourceUses). */
@@ -157,9 +177,9 @@ export interface JsonNotice {
   private?: boolean;
 }
 
-/** A reminder for the person behind a JSON request; the first module with one gives it. */
-export interface RequestNotices {
-  json: (req: FastifyRequest) => JsonNotice | null;
+export interface Previewer {
+  name: string;
+  actor: string;
 }
 
 export interface ServerModule {
@@ -169,25 +189,33 @@ export interface ServerModule {
   sourceInterval?: (source: { id: string; tier: string }) => number | undefined;
   /** Explicitly trusted editorial source IDs whose selection is decided by their publisher, never by a T1 label. */
   trustedEditorialSources?: readonly string[];
+  /** Who besides the engine's admin may open gray pages (ModulePage.gray) and read their data (admin/preview.ts). */
+  preview?: (cookieHeader: string | undefined) => Promise<Previewer | null>;
+  /** Admits only ModulePage.admin pages and their read-only data, not other /api/admin permissions. */
+  admin?: (cookieHeader: string | undefined) => Promise<Previewer | null>;
   /** Sources whose selected articles keep independent cards/seats without changing admission or event identity (publication/rules.ts, scope.ts). */
   independentSelectedSources?: readonly string[];
   /** Another account of an independent source's author, by source id: its post gives way to the article on the same news (events/cards.ts). */
   independentSelectedEchoes?: Readonly<Record<string, string>>;
   /** Its HTTP routes, and hooks on the app such as what to flush when it closes, registered before the engine's v1 fallbacks (apps/api/src/app.ts). */
   http?: (app: FastifyInstance) => void;
+  /** Flushes any in-memory buffers on non-HTTP process shutdown (worker, media). */
+  stop?: () => Promise<void>;
   agent?: {
     abilities?: AgentAbility[];
-    /** The guide's "目前查不到的" list, after the engine's first entry. */
-    unavailable?: string[];
+    /** Questions answered by a web page's Markdown representation, without an MCP tool. */
+    pages?: Array<{ ask: string; where: string }>;
     /** The guide's "请求" list (how to ask), after the engine's first entry. */
     requests?: string[];
   };
   llms?: () => Promise<LlmsLines> | LlmsLines;
   sitemap?: {
-    /** After the stories. */
-    entries?: () => Promise<SitemapEntry[]>;
+    /** The XML lists URLs and dates. Change notifications also need content revisions. */
+    entries?: (withRevisions: boolean) => Promise<SitemapEntry[]>;
   };
   models?: Record<string, ModelStep>;
+  /** Paid services it supplies, named in provider-access and budget alerts (operations/alerts.ts). */
+  providers?: Record<string, { name: string; where: string; stops: string }>;
   /** Cron schedules (the worker). */
   schedules?: Scheduled[];
   /** What is wrong now, for the owner's alerts (operations/alerts.ts), after the engine's problems. */
@@ -195,6 +223,11 @@ export interface ServerModule {
   /** Its share of the daily retention run (operations/retention.ts): what it deleted or aggregated. */
   retention?: (now: Date) => Promise<Record<string, unknown>>;
   on?: Partial<EngineHooks>;
+  /**
+   * The Chinese its English answers show, for the worker to translate (editorial/english.ts; publication/english.ts
+   * textsIn gathers them through the answers' own overlays). Called every few minutes: keep it cheap when nothing changed.
+   */
+  english?: () => Promise<WantedText[]>;
   /** Topic pages (publication/topics.ts). */
   topics?: {
     /**
@@ -236,9 +269,9 @@ export interface ServerModule {
   /** Job queues of its own (jobs/queue.ts). */
   queues?: ModuleQueue[];
   /** Follow-ups (level later), after the engine's (operations/alerts.ts). */
-  followUps?: (now: number) => Promise<Finding[]>;
-  /** Reminders for the person behind a JSON request (RequestNotices). */
-  notices?: Partial<RequestNotices>;
+  followUps?: (now: number) => Promise<FollowUp[]>;
+  /** Reminder for the person behind a JSON request; the first module returning one supplies it. */
+  jsonNotice?: (req: FastifyRequest) => JsonNotice | null;
   /** More keys a feedback sender is known by; a ban under any of them holds (operations/feedback.ts). */
   feedbackKeys?: (ip: string) => string[];
   /**
@@ -246,6 +279,13 @@ export interface ServerModule {
    * of the internal chat, and only their screenshots go to Feishu. It wakes whoever handles them (`alerts`).
    */
   feedbackPages?: readonly string[];
+  /** Publication suitability review before analysis, translation or event digests are stored (editorial/analyze.ts, editorial/translate.ts, events/digest.ts). */
+  editorial?: EditorialPolicy;
+}
+
+export function editorialPolicy(): EditorialPolicy {
+  for (const m of installed) if (m.editorial) return m.editorial;
+  return {};
 }
 
 export function defineServerModule(module: ServerModule): ServerModule {
@@ -254,8 +294,29 @@ export function defineServerModule(module: ServerModule): ServerModule {
 
 let installed: readonly ServerModule[] = [];
 
+function assertUniqueKeys(kind: string, entries: Iterable<readonly [string, string]>) {
+  const owners = new Map<string, string>();
+  for (const [key, mod] of entries) {
+    const prev = owners.get(key);
+    if (prev !== undefined) throw new Error(`Duplicate module ${kind} "${key}" in "${prev}" and "${mod}"`);
+    owners.set(key, mod);
+  }
+}
+
 /** Called once by each process's entry point, and by a module's tests for that module. */
 export function installModules(modules: readonly ServerModule[]): void {
+  if (modules.filter((m) => m.preview).length > 1) throw new Error("Only one module may provide preview identity");
+  if (modules.filter((m) => m.admin).length > 1) throw new Error("Only one module may provide admin identity");
+  if (modules.filter((m) => m.editorial).length > 1) throw new Error("Only one module may provide editorial policy");
+  assertUniqueKeys("name", modules.map((m) => [m.name, m.name] as const));
+  assertUniqueKeys("agent path", modules.flatMap((m) => (m.agent?.abilities ?? []).map((a) => [a.path, m.name] as const)));
+  assertUniqueKeys("MCP tool", modules.flatMap((m) => (m.agent?.abilities ?? []).map((a) => [a.mcp.tool, m.name] as const)));
+  assertUniqueKeys("model step", modules.flatMap((m) => Object.keys(m.models ?? {}).map((k) => [k, m.name] as const)));
+  assertUniqueKeys("provider", modules.flatMap((m) => Object.keys(m.providers ?? {}).map((k) => [k, m.name] as const)));
+  assertUniqueKeys("source use", modules.flatMap((m) => Object.keys(m.sourceUses ?? {}).map((k) => [k, m.name] as const)));
+  assertUniqueKeys("source kind", modules.flatMap((m) => Object.keys(m.sourceKinds ?? {}).map((k) => [k, m.name] as const)));
+  assertUniqueKeys("schedule", modules.flatMap((m) => (m.schedules ?? []).map((s) => [s.name, m.name] as const)));
+  assertUniqueKeys("queue", modules.flatMap((m) => (m.queues ?? []).map((q) => [q.name, m.name] as const)));
   installed = modules;
 }
 
@@ -263,18 +324,44 @@ export function serverModules(): readonly ServerModule[] {
   return installed;
 }
 
-/** The first installed module's reminder for the person behind this request, at this exit. */
-export function requestNotice<K extends keyof RequestNotices>(exit: K, ...args: Parameters<RequestNotices[K]>): ReturnType<RequestNotices[K]> | null {
+/** The first installed module's reminder for the person behind a JSON request. */
+export function requestJsonNotice(req: FastifyRequest): JsonNotice | null {
   for (const m of installed) {
-    const ask = m.notices?.[exit] as ((...a: Parameters<RequestNotices[K]>) => ReturnType<RequestNotices[K]>) | undefined;
-    const notice = ask?.(...args);
+    const notice = m.jsonNotice?.(req);
     if (notice) return notice;
   }
   return null;
 }
 
-/** Tells every installed module that handles it, one after another. */
-export async function emit<K extends Exclude<keyof EngineHooks, "requestAnswered" | "exitServed">>(hook: K, ...args: Parameters<EngineHooks[K]>): Promise<void> {
+/** Tells every installed module about a server/worker error without blocking or throwing. */
+export function notifyServerError(event: ServerErrorEvent): void {
+  for (const m of installed) {
+    try {
+      m.on?.serverError?.(event);
+    } catch {
+      // error hooks must never break error handling
+    }
+  }
+}
+
+export async function stopModules(): Promise<void> {
+  for (const m of installed) {
+    await m.stop?.().catch(() => {});
+  }
+}
+
+/** Tells every installed module that handles it, one after another, and notifies origin caches. */
+export async function emit<K extends Exclude<keyof EngineHooks, "requestAnswered" | "exitServed" | "serverError">>(hook: K, ...args: Parameters<EngineHooks[K]>): Promise<void> {
+  if (hook === "articleChanged") {
+    const [change, tx] = args as Parameters<EngineHooks["articleChanged"]>;
+    const scope = change.reduced ? "all" : change.kind === "content" ? `content-wide:${change.id}` : `article:${change.id}`;
+    await notifyPublicCache(scope, tx);
+  } else if (hook === "sourceRepublished") {
+    await notifyPublicCache("all");
+  } else if (hook === "reportsChanged") {
+    const [, tx] = args as Parameters<EngineHooks["reportsChanged"]>;
+    await notifyPublicCache("reports", tx);
+  }
   for (const m of installed) {
     const handler = m.on?.[hook] as ((...a: Parameters<EngineHooks[K]>) => Promise<void>) | undefined;
     if (handler) await handler(...args);

@@ -106,6 +106,9 @@ test("a use's pace speeds its sources up, never slows the news pipeline's pace a
   await x("isolated-alone", "isolated", []);
   await x("editorial-watch", "editorial", ["watch"]);
   await x("editorial-slow", "editorial", ["slow"]);
+  await x("hot-alone", "hot_signal", []);
+  await x("hot-watch", "hot_signal", ["watch"]);
+  await x("hot-slow", "hot_signal", ["slow"]);
   await sql`
     INSERT INTO sources (id, name, kind, config, participation_mode, uses, interval_minutes)
     VALUES (${`uses-jina-${T}`}, 'jina', 'web_list', ${sql.json({ url: `https://r.jina.ai/https://example.com/list-${T}` })}, 'isolated', ${["watch"]}, 45)`;
@@ -117,5 +120,58 @@ test("a use's pace speeds its sources up, never slows the news pipeline's pace a
   assert.equal(minutes["isolated-alone"], 60, "nothing asks: the shard's own pace");
   assert.equal(minutes["editorial-watch"], 20, "faster than the news pipeline's half hour");
   assert.equal(minutes["editorial-slow"], 30, "a slower use leaves the news pipeline's pace alone");
+  assert.equal(minutes["hot-alone"], 120, "pure hot-signal shards read every two hours");
+  assert.equal(minutes["hot-watch"], 20, "a faster use speeds up a hot-signal shard");
+  assert.equal(minutes["hot-slow"], 60, "module-used hot-signal shards stay hourly even when the use accepts slower");
   assert.equal(minutes["jina"], 60, "listings paid per read stay hourly");
+});
+
+test("the source list shows health and the failure reason, failing sources first", async () => {
+  const prefix = `healthcheck-${T}`;
+  await sql`INSERT INTO sources (id, name, kind, health, fail_count, last_error) VALUES
+    (${`${prefix}-ok`}, ${`${prefix} A`}, 'rss', 'ok', 0, NULL), (${`${prefix}-failing`}, ${`${prefix} B`}, 'rss', 'failing', 6, 'HTTP 503')`;
+  const { rows, totals } = await listSources({ q: prefix });
+  assert.deepEqual(rows.map(({ id, health, fail_count, last_error }) => ({ id, health, fail_count, last_error })), [
+    { id: `${prefix}-failing`, health: "failing", fail_count: 6, last_error: "HTTP 503" },
+    { id: `${prefix}-ok`, health: "ok", fail_count: 0, last_error: null },
+  ]);
+  assert.ok(totals.failing >= 1);
+});
+
+test("free T1 editorial HTTP sources default to and adapt to 10-minute intervals while paid Jina listings stay hourly", async () => {
+  const freeT1 = await createSource({
+    id: `t1-free-${T}`, name: `T1 free ${T}`, kind: "rss", tier: "T1", participation_mode: "editorial",
+    config: { feedUrl: `https://example.com/t1-${T}.xml` },
+  }, "test");
+  assert.ok(freeT1.created);
+  assert.equal(freeT1.source.interval_minutes, 10, "free T1 editorial HTTP source starts at 10 minutes");
+
+  const paidT1 = await createSource({
+    id: `t1-paid-${T}`, name: `T1 paid ${T}`, kind: "web_list", tier: "T1", participation_mode: "editorial",
+    interval_minutes: 30,
+    config: { url: `https://r.jina.ai/https://example.com/t1-paid-${T}`, itemSelector: "a", linkSelector: "a" },
+  }, "test");
+  assert.ok(paidT1.created);
+  assert.equal(paidT1.source.interval_minutes, 60, "paid Jina listing clamps explicit 30m creation interval to the 60-minute floor");
+
+  const editedPaid = await updateSource(
+    paidT1.source.id,
+    { patch: { interval_minutes: 15 }, version: new Date(paidT1.source.updated_at as unknown as string).toISOString(), reason: "try 15m" },
+    "test",
+  );
+  assert.equal(editedPaid!.interval_minutes, 60, "editing a paid Jina listing below 60m stays clamped at 60m");
+
+  // Seed high recent output (perDay = 10 -> unconstrained formula 48m < 60m) so adaptIntervals exercises its hourly floor.
+  for (let i = 0; i < 70; i++) {
+    const aid = `t1-paid-art-${i}-${T}`;
+    await sql`INSERT INTO articles (id, source_id, identity_key, url, title, discovered_at, timeline_at)
+      VALUES (${aid}, ${paidT1.source.id}, ${aid}, ${`https://example.com/${aid}`}, ${aid}, now() - interval '1 hour', now() - interval '1 hour')`;
+  }
+  await sql`UPDATE sources SET interval_minutes = 60 WHERE id = ${freeT1.source.id}`;
+  await sql`UPDATE sources SET interval_minutes = 120 WHERE id = ${paidT1.source.id}`;
+  await adaptIntervals();
+  const rows = Object.fromEntries((await sql<{ id: string; interval_minutes: number }[]>`
+    SELECT id, interval_minutes FROM sources WHERE id IN (${freeT1.source.id}, ${paidT1.source.id})`).map((r) => [r.id, r.interval_minutes]));
+  assert.equal(rows[freeT1.source.id], 10, "adaptIntervals tightens quiet free T1 editorial HTTP sources to 10 minutes");
+  assert.equal(rows[paidT1.source.id], 60, "active paid Jina listings never drop below the 60-minute floor");
 });

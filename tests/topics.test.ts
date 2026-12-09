@@ -10,71 +10,31 @@
 // - an article or story page names a topic its reports do not belong to;
 // - an article page cannot tell which of its tags are a topic's own, so they link to filtered lists;
 // - a topic without content has no page, or an unknown slug or a page past the end has one.
-import { tag } from "./setup.ts";
+import { fact, mediaSource as MEDIA, officialSource as OFFICIAL, report, story, topicTag as T } from "./topic-fixtures.ts";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { ENGLISH } from "@aihot/contracts/english";
+import { beijingDate, beijingMidnight } from "@aihot/contracts/time";
+import type { TopicPageRow } from "@aihot/contracts/site";
 import { closeDb, sql } from "@aihot/backend/db";
-import { upsertMaterial } from "@aihot/backend/content/materials";
 import { stopBoss } from "@aihot/backend/jobs/queue";
-import { publishArticle } from "@aihot/backend/publication/publish";
+import { installModules } from "@aihot/backend/modules";
+import { leadRowOf } from "@aihot/backend/publication/timeline";
 import { TOPICS, loadTopicPage, listTopicSummaries, topicsOfStory } from "@aihot/backend/publication/topics";
 import { buildApp } from "../apps/api/src/app.ts";
 
-const T = tag();
-const OFFICIAL = `test-topics-official-${T}`;
-const MEDIA = `test-topics-media-${T}`;
 const app = await buildApp();
 
 before(async () => {
-  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, first_party, next_fetch_at) VALUES
-    (${OFFICIAL}, 'Official', 'rss', 'T1', 'editorial', true, '2100-01-01'),
-    (${MEDIA}, 'Media', 'rss', 'T2', 'editorial', false, '2100-01-01')`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at) VALUES
+    (${OFFICIAL}, 'Official', 'rss', 'T1', 'editorial', '2100-01-01'),
+    (${MEDIA}, 'Media', 'rss', 'T2', 'editorial', '2100-01-01')`;
 });
 after(async () => {
   await app.close();
   await stopBoss();
   await closeDb();
 });
-
-let n = 0;
-interface Report {
-  source?: string;
-  at: Date;
-  title: string;
-  originalTitle?: string;
-  subjects?: string[];
-  tags?: string[];
-  score?: number;
-  selected?: boolean;
-  fact?: number;
-  category?: string;
-}
-
-/** A published report; `fact` links it to a fact before publishing, as grouping would. */
-async function report(r: Report): Promise<string> {
-  n += 1;
-  const { articleId } = await upsertMaterial({
-    sourceId: r.source ?? MEDIA, url: `https://example.com/topics-${T}-${n}`, title: r.originalTitle ?? r.title, bodyText: "body", bodyHtml: "<p>body</p>", bodyStatus: "ok", via: "fetch", publishedAt: r.at,
-  });
-  await sql`UPDATE articles SET discovered_at = ${r.at}, timeline_at = ${r.at}, grouped_at = now() WHERE id = ${articleId}`;
-  await sql`INSERT INTO analyses (article_id, input_revision, origin, relevance, category, title_zh, summary_zh, score, selected, subjects, tags)
-            VALUES (${articleId}, 1, 'rule', 'pass', ${r.category ?? "ai-models"}, ${r.title}, ${`摘要 ${n}`}, ${r.score ?? 80}, ${r.selected ?? true}, ${r.subjects ?? []}, ${[r.category === "ai-products" ? "产品更新" : r.category === "paper" ? "论文/研究" : r.category === "tip" ? "教程/实践" : r.category === "industry" ? "行业动态" : r.category === "opinion" ? "大佬观点" : "模型发布", ...(r.tags ?? [])]})`;
-  if (r.fact) await sql`INSERT INTO fact_articles (fact_id, article_id, role) VALUES (${r.fact}, ${articleId}, 'report')`;
-  await publishArticle(articleId, { releasedAt: new Date(r.at.getTime() + 60_000) });
-  return articleId;
-}
-
-async function story(title: string): Promise<{ id: number; publicId: string }> {
-  const publicId = randomUUID();
-  const [s] = await sql<{ id: number }[]>`INSERT INTO stories (public_id, title, first_report_at, latest_at) VALUES (${publicId}, ${title}, now(), now()) RETURNING id`;
-  return { id: s!.id, publicId };
-}
-
-async function fact(storyId: number | null, title: string): Promise<number> {
-  const [f] = await sql<{ id: number }[]>`INSERT INTO facts (public_id, story_id, title) VALUES (${`f-${T}-${randomUUID()}`}, ${storyId}, ${title}) RETURNING id`;
-  return f!.id;
-}
 
 const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000);
 const ids = (items: Array<{ id: string }>) => items.map((i) => i.id);
@@ -163,14 +123,74 @@ test("withdrawn articles stay out of lists and counts", async () => {
   assert.equal(summary.latest?.title, `Kimi 发布新模型 ${T}`, "the index shows the newest public article");
 });
 
-test("every topic has a page; unknown topics and pages past the end have none", async () => {
+// A page past the end once had content: as a topic's pages shrink, its address leads to the last page.
+test("every topic has a page; unknown topics have none, and a page past the end leads to the last one", async () => {
   const empty = await page("cursor");
   assert.equal(empty.topic.indexable, false, "a topic without content is not indexed");
   assert.deepEqual(empty.items, []);
   assert.equal(await loadTopicPage("not-a-topic", 1, new Date()), null);
   assert.equal(await loadTopicPage("cursor", 2, new Date()), null);
+  for (const base of ["/api/site", ...(ENGLISH ? ["/api/site/en"] : [])]) {
+    const past = await app.inject({ method: "GET", url: `${base}/topics/cursor?page=2` });
+    assert.equal(past.statusCode, 308);
+    assert.equal(past.headers.location, `${base}/topics/cursor?page=1`);
+    assert.deepEqual(JSON.parse(past.body), { mergedInto: "1" });
+    assert.equal((await app.inject({ method: "GET", url: `${base}/topics/not-a-topic?page=2` })).statusCode, 404);
+  }
   const index = await app.inject({ method: "GET", url: "/api/site/topics" });
   const body = JSON.parse(index.body) as { groups: Array<{ key: string }>; topics: Array<{ slug: string }> };
   assert.deepEqual(body.groups.map((g) => g.key), ["company", "field", "genre"]);
   assert.deepEqual(body.topics.map((t) => t.slug).sort(), TOPICS.map((t) => t.slug).sort(), "the index lists every topic");
+});
+
+// Failure cases: an event's facts of one day each taking a row on a topic page; its lead or counts other than
+// home's when the topic keeps the whole row; a fact outside the topic listed under the topic's, or leading
+// its row; the owner's own article folded away; totals and pages still counting reports rather than rows.
+test("a topic page shows an event's day as one row, led and counted as home leads and counts it", async () => {
+  const own = `${OFFICIAL}-own`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at) VALUES (${own}, 'Own', 'rss', 'T2', 'editorial', '2100-01-01')`;
+  installModules([{ name: "test-presentation", independentSelectedSources: [own] }]);
+  try {
+    // 10:00 Beijing three days ago and the hours after it: one Beijing day.
+    const base = beijingMidnight(beijingDate(new Date(Date.now() - 3 * 86_400_000))).getTime() + 10 * 3600_000;
+    const at = (h: number) => new Date(base + h * 3600_000);
+    const zhipu = (title: string) => ({ title: `${title} ${T}`, subjects: ["zhipu"] });
+    // An event the topic keeps whole: the launch (two sources), its listing, and the owner's article on the launch.
+    const whole = await story(`GLM ${T}`);
+    const launch = await fact(whole.id, "launch"), listing = await fact(whole.id, "listing");
+    const released = await report({ ...zhipu("智谱发布 GLM-6"), source: OFFICIAL, at: at(0), fact: launch });
+    const covered = await report({ ...zhipu("智谱 GLM-6 上线"), at: at(1), fact: launch });
+    const listed = await report({ ...zhipu("智谱 GLM-6 上架第三方平台"), at: at(2), fact: listing });
+    const reviewed = await report({ ...zhipu("实测智谱 GLM-6"), source: own, at: at(3), fact: launch });
+    // An event the topic keeps part of: home leads that day with a fact outside the topic.
+    const partial = await story(`Gemini ${T}`);
+    const big = await fact(partial.id, "google"), small = await fact(partial.id, "zhipu");
+    const google = await report({ title: `Google 发布 Gemini 新版 ${T}`, subjects: ["google"], source: OFFICIAL, at: at(4), fact: big });
+    await report({ title: `Gemini 新版上线 ${T}`, subjects: ["google"], at: at(5), fact: big });
+    const joined = await report({ ...zhipu("智谱接入 Gemini 新版"), at: at(6), fact: small });
+    // Reports of other days, one row each: 21 seats in 20 rows, one page as rows (two as seats were).
+    for (let i = 1; i <= 17; i++) await report({ ...zhipu(`智谱动态 ${i}`), at: at(-24 * i) });
+
+    const first = await page("zhipu");
+    const rows = new Map<string, TopicPageRow>();
+    for (let p = 1; p <= first.pageCount; p++) {
+      const data = p === 1 ? first : await page("zhipu", p);
+      data.items.forEach((it, i) => rows.set(it.id, data.rows![i]!));
+    }
+    const now = new Date();
+    const home = (await leadRowOf(released, launch, now))!;
+    assert.deepEqual(rows.get(released)?.developments?.map((d) => d.id), [listed], "the listing under the launch");
+    assert.deepEqual(rows.get(released)?.group, home.group, "home's counts and members");
+    assert.deepEqual(rows.get(released)?.developments, home.developments);
+    assert.ok(!rows.has(listed) && !rows.has(covered), "neither a development nor a report its fact's seat does not hold takes a row");
+    assert.ok(rows.has(reviewed) && !rows.get(reviewed)?.developments, "the owner's own article keeps a row of its own");
+    assert.ok(!rows.has(google), "a fact outside the topic takes no row");
+    assert.equal(rows.get(joined)?.developments, undefined, "nor sits under the topic's fact");
+    assert.ok(Date.parse(rows.get(joined)!.anchorAt) >= at(6).getTime(), "placed by the topic's fact, not the earlier one outside it");
+    assert.deepEqual((await leadRowOf(google, big, now))?.developments?.map((d) => d.id), [joined], "home leads that day with the other fact");
+    assert.equal(rows.size, 20);
+    assert.equal(first.topic.total, 20, "the total counts rows");
+    assert.equal(first.pageCount, 1, "pages count rows");
+    assert.equal(await loadTopicPage("zhipu", 2, new Date()), null);
+  } finally { installModules([]); }
 });

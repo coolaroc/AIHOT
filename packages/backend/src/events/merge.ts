@@ -9,8 +9,10 @@ import { republishTx } from "../publication/publish.ts";
 
 /** The moves of a story merge, in the caller's transaction. Null when missing/already merged, or when grouping would change an editor-confirmed identity. */
 async function mergeStoryTx(tx: Tx, fromId: number, intoId: number, actor: string): Promise<true | null> {
-  const [from] = await tx<{ public_id: string; merged_into: number | null; origin: string }[]>`SELECT public_id, merged_into, origin FROM stories WHERE id = ${fromId} FOR UPDATE`;
-  const [into] = await tx<{ merged_into: number | null; origin: string }[]>`SELECT merged_into, origin FROM stories WHERE id = ${intoId} FOR UPDATE`;
+  const rows = await tx<{ id: number; public_id: string; merged_into: number | null; origin: string }[]>`
+    SELECT id, public_id, merged_into, origin FROM stories WHERE id IN (${fromId}, ${intoId}) ORDER BY id FOR UPDATE`;
+  const from = rows.find(r => r.id === fromId);
+  const into = rows.find(r => r.id === intoId);
   if (!from || !into || from.merged_into || into.merged_into) return null;
   if (actor === "grouping" && (from.origin === "manual" || into.origin === "manual")) return null;
   await tx`UPDATE facts SET story_id = ${intoId}, updated_at = now() WHERE story_id = ${fromId}`;
@@ -20,11 +22,15 @@ async function mergeStoryTx(tx: Tx, fromId: number, intoId: number, actor: strin
            ON CONFLICT (story_id, article_id) DO NOTHING`;
   await tx`DELETE FROM story_signals WHERE story_id = ${fromId}`;
   await tx`UPDATE stories SET merged_into = ${intoId}, version = version + 1, updated_at = now() WHERE id = ${fromId}`;
+  // Flatten any earlier stories that pointed to fromId so redirect chains stay single-hop.
+  await tx`UPDATE stories SET merged_into = ${intoId}, updated_at = now() WHERE merged_into = ${fromId}`;
   await tx`UPDATE stories SET version = version + 1, updated_at = now(),
              latest_at = greatest(latest_at, (SELECT latest_at FROM stories WHERE id = ${fromId})),
              first_report_at = least(first_report_at, (SELECT first_report_at FROM stories WHERE id = ${fromId}))
            WHERE id = ${intoId}`;
-  await tx`INSERT INTO story_aliases (public_id, story_id) VALUES (${from.public_id}, ${intoId}) ON CONFLICT DO NOTHING`;
+  await tx`UPDATE story_aliases SET story_id = ${intoId} WHERE story_id = ${fromId}`;
+  await tx`INSERT INTO story_aliases (public_id, story_id) VALUES (${from.public_id}, ${intoId})
+           ON CONFLICT (public_id) DO UPDATE SET story_id = EXCLUDED.story_id`;
   return true;
 }
 
@@ -76,6 +82,18 @@ export async function mergeFactInto(fromId: number, intoId: number, reason: stri
         ON CONFLICT (fact_id, article_id) DO UPDATE SET role = EXCLUDED.role, evidence = coalesce(fact_articles.evidence, EXCLUDED.evidence)
         WHERE fact_articles.role = 'mention' AND EXCLUDED.role <> 'mention')
       SELECT article_id, role FROM gone`;
+    // Editorial grouping decisions for the moved reports also move to the surviving fact so
+    // related-story evidence stays anchored to the live fact_articles row.
+    if (moved.length) {
+      await tx`
+        WITH latest AS (
+          SELECT DISTINCT ON (d.article_id) d.id, d.fact_id FROM grouping_decisions d
+          WHERE d.article_id = ANY(${moved.map((m) => m.article_id)}::text[]) AND d.verdict <> 'kept'
+          ORDER BY d.article_id, d.id DESC
+        )
+        UPDATE grouping_decisions d SET fact_id = ${intoId}, story_id = ${intoStory}
+        FROM latest WHERE d.id = latest.id AND latest.fact_id = ${fromId}`;
+    }
     // Recall finds an attached post's fact through its latest attaching decision; a post regrouped or placed by an editor since belongs elsewhere.
     const posts = await tx<{ article_id: string }[]>`
       WITH latest AS (
@@ -97,8 +115,11 @@ export async function mergeFactInto(fromId: number, intoId: number, reason: stri
                  first_report_at = least(first_report_at, (SELECT min(observed_at) FROM story_signals WHERE story_id = ${intoStory}))
                WHERE id = ${intoStory}`;
       const [left] = await tx`SELECT 1 FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id WHERE f.story_id = ${fromStory} AND fa.role IN ('primary', 'report') LIMIT 1`;
-      if (left) await enqueue(QUEUES.digest, { storyId: fromStory }, { singletonKey: `story:${fromStory}` }, tx);
-      else if (await mergeStoryTx(tx, fromStory, intoStory, actor)) {
+      if (left) {
+        // The emptied fact now stands for intoStory so candidate lookups on older decisions follow it there.
+        await tx`UPDATE facts SET story_id = ${intoStory}, updated_at = now() WHERE id = ${fromId}`;
+        await enqueue(QUEUES.digest, { storyId: fromStory }, { singletonKey: `story:${fromStory}` }, tx);
+      } else if (await mergeStoryTx(tx, fromStory, intoStory, actor)) {
         await audit(actor, "story.merge", `story:${fromStory}`, `报道已全部并入另一个事实，旧地址跳到报道所在事件（事实 ${fromId}）`, null, { into: intoStory }, { db: tx });
       }
     }

@@ -72,15 +72,31 @@ export const TAG_SYNONYMS: Readonly<Record<string, string>> = {
   行业: "行业动态", 动态: "行业动态",
 };
 
+/** 网页前端展示的标签名：把内部斜杠写法换成自然短词，null 表示不对读者展示（存储、接口与后台仍保留原标签）。 */
+export const TAG_DISPLAY: Readonly<Record<string, string | null>> = {
+  "论文/研究": "论文",
+  "开源/仓库": "开源",
+  "教程/实践": "教程",
+  "现象/趋势": "趋势",
+  "评测/基准": "评测",
+  "安全/对齐": "安全",
+  "政策/监管": "政策",
+  "数据/训练": "数据与训练",
+  "部署/工程": "工程部署",
+  "MCP/工具调用": "MCP 与工具调用",
+  "非AI/通用工具": null,
+};
+
 // ── 公司与主体 ──────────────────────────────────────────────────────────────────────────
 
 /**
  * 机构/主体主题：id → 显示名、卡片上显示的标签（null 表示只用 entity:<id> 归类）、别名。
  * aliases 给结构抽取模型看；orgNames 是这家机构发消息时开头用的组织名，
- * 在它自己的主题页上读者知道说的是谁，可以省去；otherNames 是机构的其他称呼（官方账号名、子品牌）。
+ * 在它自己的主题页上读者知道说的是谁，可以省去；otherNames 是机构的其他称呼（官方账号名、子品牌）；
+ * ownerOnly 表示只用于信源官方身份与主体名识别，不拼入结构抽取提示词（避免改变提示词哈希或膨胀 subjects 词表）。
  * 所有这些名字都用来认出说的是哪家机构，比如把事实的主体对到发布方。
  */
-export const ENTITIES: Record<string, { name: string; displayTag: string | null; aliases: string[]; orgNames?: string[]; otherNames?: string[] }> = {
+export const ENTITIES: Record<string, { name: string; displayTag: string | null; aliases: string[]; orgNames?: string[]; otherNames?: string[]; ownerOnly?: true }> = {
   ethereum: { name: "Ethereum / 以太坊", displayTag: "Ethereum", aliases: ["Ethereum", "以太坊", "以太坊基金会", "Ethereum Foundation", "ETH"], orgNames: ["Ethereum Foundation", "以太坊基金会", "Ethereum"], otherNames: ["Vitalik Buterin", "Vitalik"] },
   solana: { name: "Solana", displayTag: "Solana", aliases: ["Solana", "SOL", "Solana Foundation", "Solana Labs"], orgNames: ["Solana Foundation", "Solana Labs", "Solana"], otherNames: ["Anatoly Yakovenko", "toly"] },
   bitcoin: { name: "Bitcoin / 比特币", displayTag: "Bitcoin", aliases: ["Bitcoin", "BTC", "比特币", "Satoshi"], orgNames: ["Bitcoin Core", "Bitcoin Optech"] },

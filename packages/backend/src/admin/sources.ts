@@ -12,10 +12,11 @@ import { enqueue, QUEUES } from "../jobs/queue.ts";
 import { republishKey, requestRepublish } from "../jobs/publication.ts";
 import { normalizeUrl } from "../lib/url.ts";
 import { serverModules } from "../modules.ts";
+import { JINA_PREFIX, stripJinaPrefix } from "../providers/jina.ts";
 import { fetchJsonList } from "../sources/json-list.ts";
 import { fetchRss } from "../sources/rss.ts";
 import { assertSupportedConfig, UnsupportedConfig } from "../sources/config-keys.ts";
-import { applySourcePace, enrichDetails, listingEntries, storedDetails } from "../sources/collect.ts";
+import { applySourcePace, enrichDetails, listingEntries, PAID_LISTING_FLOOR, storedDetails } from "../sources/collect.ts";
 import { filterPublicationWindow } from "../sources/filters.ts";
 import { FetchError, type Candidate, type SourceRow } from "../sources/types.ts";
 import { fetchWebList } from "../sources/web-list.ts";
@@ -65,7 +66,7 @@ export async function listSources(f: SourceListFilters): Promise<BeforeJson<Admi
 }
 
 export async function sourceDetail(id: string): Promise<BeforeJson<AdminSourceDetail> | null> {
-  const [source] = await sql<BeforeJson<AdminSource>[]>`SELECT *, (tier = 'T1') AS first_party FROM sources WHERE id = ${id}`;
+  const [source] = await sql<BeforeJson<AdminSource>[]>`SELECT * FROM sources WHERE id = ${id}`;
   if (!source) return null;
   const [runs, items, [stats], history, [republish]] = await Promise.all([
     sql<BeforeJson<AdminSourceDetail["runs"][number]>[]>`SELECT id, started_at, finished_at, status, found_count, new_count, error, detail FROM fetch_runs WHERE source_id = ${id} ORDER BY started_at DESC LIMIT 30`,
@@ -129,8 +130,7 @@ const EDITABLE = z
     selection_class: SelectionClass,
     participation_mode: z.enum(["editorial", "hot_signal", "isolated"]),
     signal_group_id: z.string().max(120).nullable(),
-    first_party: z.boolean(),
-    owner_entity_id: z.string().max(120).nullable(),
+    owner_entity_id: z.string().trim().min(1).max(120).nullable(),
     site_fulltext: z.boolean(),
     syndicate_fulltext: z.boolean(),
     tags: z.array(z.string().max(60)).max(30),
@@ -170,8 +170,6 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
         patch.config!.publishedAfter ??= boundary;
       }
     }
-    // Kept in the admin shape for existing clients, but no independent first-party setting remains.
-    if (patch.tier !== undefined || patch.first_party !== undefined) patch.first_party = (patch.tier ?? before.tier) === "T1";
     if (patch.config) {
       const nextKind = patch.kind ?? before.kind as SourceRow["kind"];
       assertSupportedConfig(nextKind, patch.config);
@@ -181,12 +179,18 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
       const dup = moved ? await findDuplicateSource(nextKind, patch.config, id, tx) : null;
       if (dup) throw new Conflict(`与已有信源重复：${dup.name}（${dup.id}）`);
     }
+    const nextConfig = (patch.config ?? before.config) as Record<string, unknown>;
+    if (String(nextConfig?.url ?? "").startsWith(JINA_PREFIX)) {
+      const currentFloor = patch.interval_minutes ?? Number(before.interval_minutes);
+      if (currentFloor < PAID_LISTING_FLOOR) patch.interval_minutes = PAID_LISTING_FLOOR;
+    }
     const keys = Object.keys(patch) as Array<keyof typeof patch>;
     if (!keys.length) return before;
     const values = Object.fromEntries(keys.map((k) => [k, k === "config" ? tx.json(patch.config as never) : patch[k]]));
     const cursor = before.cursor ? { ...before.cursor as Record<string, unknown> } : null;
     if (kindChanged && cursor) {
       delete cursor.rss;
+      delete cursor.listing;
       delete cursor.detailRules;
     }
     // A module that collects this kind hears of the resume first, in the same transaction, so the row
@@ -218,7 +222,7 @@ async function saveSource(id: string, patch: z.infer<typeof EDITABLE>, input: { 
 }
 
 /** Source fields the public projection reads (publication/rules.ts and the v1 payload). */
-const PUBLICATION_FIELDS: string[] = ["kind", "participation_mode", "site_fulltext", "syndicate_fulltext", "tier", "name", "first_party", "owner_entity_id"];
+const PUBLICATION_FIELDS: string[] = ["kind", "participation_mode", "site_fulltext", "syndicate_fulltext", "tier", "name", "owner_entity_id"];
 
 /** Replacing a working collector requires the fields its replacement needs to produce articles. */
 function assertReplacementConfig(kind: string, config: Record<string, unknown>): void {
@@ -239,8 +243,8 @@ const CreateSchema = z
     tier: z.enum(["T1", "T1_5", "T2", "EXCLUDE_MP"]).default("T2"),
     selection_class: SelectionClass.default(null),
     participation_mode: z.enum(["editorial", "hot_signal", "isolated"]).default("editorial"),
-    interval_minutes: z.number().int().min(1).max(1440).default(30),
-    first_party: z.boolean().default(false),
+    owner_entity_id: z.string().trim().min(1).max(120).nullable().default(null),
+    interval_minutes: z.number().int().min(1).max(1440).optional(),
     tags: z.array(z.string()).default([]),
     uses: SourceUses.default([]),
     site_fulltext: z.boolean().default(SOURCE_DEFAULTS.siteFulltext),
@@ -261,7 +265,7 @@ export function sourceIdentity(kind: string, config: Record<string, unknown>): s
     return id ? `mp:${id}` : null;
   }
   if (!raw) return null;
-  return normalizeUrl(String(raw).replace(/^https:\/\/r\.jina\.ai\//, "")) ?? String(raw);
+  return normalizeUrl(stripJinaPrefix(String(raw))) ?? String(raw);
 }
 
 export async function findDuplicateSource(kind: string, config: Record<string, unknown>, exceptId?: string, db: Db = sql) {
@@ -272,18 +276,21 @@ export async function findDuplicateSource(kind: string, config: Record<string, u
 }
 
 export async function createSource(input: unknown, actor: string): Promise<BeforeJson<AdminSourceCreated>> {
-  const s = CreateSchema.parse(input);
-  // First party is tier T1 only: an official account, staff member, original reporting or a link to the
-  // official site does not make a T1_5 or T2 source first party (being a representative is decided separately).
-  s.first_party = s.tier === "T1";
+  const parsed = CreateSchema.parse(input);
+  const paidListing = String(parsed.config.url ?? "").startsWith(JINA_PREFIX);
+  const firstPartyFast = parsed.tier === "T1" && parsed.participation_mode === "editorial"
+    && parsed.kind !== "x_search" && parsed.kind !== "mp_account" && parsed.kind !== "external"
+    && !paidListing;
+  const rawInterval = parsed.interval_minutes ?? (paidListing ? PAID_LISTING_FLOOR : firstPartyFast ? 10 : 30);
+  const s = { ...parsed, interval_minutes: paidListing ? Math.max(PAID_LISTING_FLOOR, rawInterval) : rawInterval };
   assertSupportedConfig(s.kind, s.config);
   const result = await sql.begin(async (tx) => {
     await tx`SELECT pg_advisory_xact_lock(hashtext('admin-source-identity'))`;
     const dup = await findDuplicateSource(s.kind, s.config, undefined, tx);
     if (dup) return { created: false as const, duplicate: dup };
     const [row] = await tx<BeforeJson<AdminSource>[]>`
-    INSERT INTO sources (id, name, kind, config, tier, selection_class, participation_mode, uses, interval_minutes, first_party, tags, site_fulltext, syndicate_fulltext, next_fetch_at)
-    VALUES (${s.id}, ${s.name}, ${s.kind}, ${tx.json(s.config as never)}, ${s.tier}, ${s.selection_class}, ${s.participation_mode}, ${s.uses}, ${s.interval_minutes}, ${s.first_party}, ${s.tags},
+    INSERT INTO sources (id, name, kind, config, tier, selection_class, participation_mode, owner_entity_id, uses, interval_minutes, tags, site_fulltext, syndicate_fulltext, next_fetch_at)
+    VALUES (${s.id}, ${s.name}, ${s.kind}, ${tx.json(s.config as never)}, ${s.tier}, ${s.selection_class}, ${s.participation_mode}, ${s.owner_entity_id}, ${s.uses}, ${s.interval_minutes}, ${s.tags},
             ${s.site_fulltext}, ${s.syndicate_fulltext}, now())
     ON CONFLICT (id) DO NOTHING RETURNING *`;
     if (!row) throw new Conflict(`信源 ID ${s.id} 已存在`);

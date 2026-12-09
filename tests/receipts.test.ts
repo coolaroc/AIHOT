@@ -1,3 +1,4 @@
+import { pollFor } from "./poll.ts";
 // Paid requests: an answer already received is reused, every request actually sent counts against the
 // budget (retries of one logical request included), a lost answer is bought again at most once, an
 // answer cut off at the output limit says so, and the valve stops calls before they are sent.
@@ -5,11 +6,11 @@ import { gate, stub, tag } from "./setup.ts";
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { z } from "zod";
-import { config } from "@aihot/backend/config";
 import { closeDb, sql } from "@aihot/backend/db";
 import { chatJson } from "@aihot/backend/providers/llm";
-import { embeddingsAvailable } from "@aihot/backend/providers/embeddings";
-import { assertAccepted, failureKind, ProviderRejectedError, BudgetExceededError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
+import { embeddingsAvailable, ensureEmbeddings } from "@aihot/backend/providers/embeddings";
+import { estimatedCharge, freshTokens } from "@aihot/backend/providers/prices";
+import { assertAccepted, completeReceipt, failureKind, isArchivedReceiptResponse, ModelUnavailableError, ProviderRejectedError, BudgetExceededError, logicalKeyFor, markStalePendingReceipts, ModelOutputError, paidRequest, providerStopKey, pruneCompletedReceiptResponses, ReceiptArchivedError, ReceiptUnknownError, stopsBatchRun } from "@aihot/backend/providers/receipts";
 import { autoReleaseUnknownReceipts } from "@aihot/backend/operations/recover";
 
 const usage = { prompt_tokens: 80, completion_tokens: 20, total_tokens: 100 };
@@ -110,13 +111,11 @@ test("stale recovery waiting on a response transaction preserves its committed a
   });
   await locked.promise;
   const waitingOn = async (query: string) => {
-    for (let i = 0; i < 500; i++) {
+    await pollFor(async () => {
       const waiting = await sql`SELECT 1 FROM pg_stat_activity
         WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE ${query}`;
-      if (waiting.length) return;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    throw new Error(`transaction never waited on ${query}`);
+      return waiting.length;
+    }, `transaction never waited on ${query}`);
   };
   let sweep: Promise<number> | undefined;
   try {
@@ -227,14 +226,11 @@ test("concurrent distinct requests cannot both spend the last service budget slo
     ));
   };
   const waitForBlocked = async (count: number) => {
-    const deadline = Date.now() + 5_000;
-    for (;;) {
+    await pollFor(async () => {
       const rows = await sql`SELECT pid FROM pg_stat_activity
         WHERE datname = current_database() AND wait_event_type = 'Lock' AND state = 'active'`;
-      if (rows.length === count) return;
-      assert.ok(Date.now() < deadline, `expected ${count} requests at the database barrier, saw ${rows.length}`);
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+      return rows.length === count;
+    }, `the ${count} blocked requests`);
   };
   try {
     request("first");
@@ -278,7 +274,8 @@ for (const window of [
 });
 
 test("with the valve off nothing is sent", async () => {
-  config.modelCallsEnabled = false;
+  const previousModelCalls = process.env.MODEL_CALLS_ENABLED;
+  process.env.MODEL_CALLS_ENABLED = "false";
   try {
     const before = provider.hits();
     await assert.rejects(ask(`valve-${tag()}`), /disabled/);
@@ -286,7 +283,8 @@ test("with the valve off nothing is sent", async () => {
     process.env.DASHSCOPE_API_KEY = "test-key";
     assert.equal(embeddingsAvailable(), false);
   } finally {
-    config.modelCallsEnabled = true;
+    if (previousModelCalls === undefined) delete process.env.MODEL_CALLS_ENABLED;
+    else process.env.MODEL_CALLS_ENABLED = previousModelCalls;
     delete process.env.DASHSCOPE_API_KEY;
   }
 });
@@ -310,6 +308,10 @@ test("an unknown outcome is released automatically once, so a lost answer costs 
   await age();
   await autoReleaseUnknownReceipts();
   assert.equal(await status(), "failed");
+  const [releasedAttempt] = await sql<{ auto_released: boolean }[]>`
+    SELECT a.auto_released FROM receipt_attempts a JOIN receipts r ON r.id = a.receipt_id
+    WHERE r.subject = ${req.subject} ORDER BY a.id DESC LIMIT 1`;
+  assert.equal(releasedAttempt!.auto_released, true, "auto-release records structured auto_released flag");
   await assert.rejects(paidRequest(req, lost));
   assert.equal(sent, 2, "one repeat after the release");
 
@@ -438,4 +440,199 @@ test("an answer to a call sent before the refusal does not release the stop", as
     await sql`DELETE FROM receipts WHERE service = ${service}`;
     await sql`DELETE FROM settings WHERE key = ${providerStopKey(service)}`;
   }
+});
+
+test("freshTokens clamps cached > prompt to zero and stopsBatchRun classifies run-ending failures", () => {
+  assert.equal(freshTokens(1000, 300), 700);
+  assert.equal(freshTokens(100, 150), 0);
+  const price = { service: "deepseek", model: "deepseek-chat", currency: "CNY", input_per_mtok: 2, cached_per_mtok: 0.5, output_per_mtok: 8 };
+  const charge = estimatedCharge(price, { fresh: freshTokens(100, 150), cached: 150, output: 0 });
+  assert.ok(charge >= 0);
+  assert.equal(charge, (150 / 1e6) * 0.5);
+
+  assert.equal(stopsBatchRun(new ModelUnavailableError("off")), true);
+  assert.equal(stopsBatchRun(new BudgetExceededError("s", "minute", 60)), true);
+  assert.equal(stopsBatchRun(new ProviderRejectedError("503", 503, true)), true);
+  assert.equal(stopsBatchRun(new ProviderRejectedError("402", 402, false, true)), true);
+  assert.equal(stopsBatchRun(new ProviderRejectedError("400", 400, false, false)), false);
+  assert.equal(stopsBatchRun(new ModelOutputError("bad json")), false);
+  assert.equal(stopsBatchRun(new ReceiptUnknownError(1, "lost")), false);
+});
+
+test("settled receipt payload pruning slims chat traces and archives windowed feeds without ever paying twice on rerun", async () => {
+  const service = `invariant-prune-${tag()}`;
+  const cutoff = new Date("2026-10-01T00:00:00Z");
+  const oldAt = new Date("2026-09-15T00:00:00Z");
+  const recentAt = new Date("2026-10-15T00:00:00Z");
+  const chatSubject = `prune-chat-${tag()}`;
+  const reqEval = { service, model: "m1", purpose: "eval_relation_pair", subject: "eval-item", identity: { k: "eval" }, requestSummary: { promptVersion: "v1" } };
+  const reqReceived = { service, model: "m1", purpose: "analyze", subject: "received-item", identity: { k: "rec" } };
+  const reqRecent = { service, model: "m1", purpose: "analyze", subject: "recent-item", identity: { k: "recent" } };
+  const reqJina = { service: "jina", model: null, purpose: "source_listing", subject: `jina-${tag()}`, identity: { url: "https://example.org", day: "2026-09-15" }, requestSummary: { url: "https://example.org" } };
+  const reqTweet = { service: "socialdata", model: null, purpose: "x_article", subject: `tweet-${tag()}`, identity: { article: "12345" } };
+  answer = () => '{"ok":true}';
+  await sql`UPDATE budgets SET per_minute = 1000, per_hour = 1000, per_day = 1000 WHERE service = 'deepseek'`;
+  try {
+    const oldChat = await chatJson({
+      model: "deepseek-flash",
+      purpose: "group_article",
+      subject: chatSubject,
+      promptVersion: "t1",
+      system: "s",
+      user: `input ${chatSubject}`,
+      schema: z.object({ ok: z.boolean() }),
+    });
+    await completeReceipt(sql, oldChat.receiptId);
+    // Attach bulky reasoning_content and envelope metadata like reasoning models emit in production.
+    await sql`UPDATE receipts
+              SET created_at = ${oldAt}, completed_at = ${oldAt},
+                  response = jsonb_build_object(
+                    'id', 'chatcmpl-big',
+                    'choices', jsonb_build_array(jsonb_build_object(
+                      'message', jsonb_build_object('content', '{"ok":true}', 'reasoning_content', repeat('thought ', 500)),
+                      'finish_reason', 'stop'
+                    )),
+                    'usage', ${sql.json(usage)},
+                    '_latencyMs', 1200
+                  )
+              WHERE id = ${oldChat.receiptId}`;
+
+    const jinaRes = await paidRequest(reqJina, async () => ({ response: { text: "x".repeat(20_000), status: 200 }, usage: { bytes: 20_000 } }));
+    // Listing consumers historically left the receipt received after using its response.
+    await sql`UPDATE receipts SET created_at = ${oldAt}, received_at = ${oldAt} WHERE id = ${jinaRes.receiptId}`;
+
+    const tweetRes = await paidRequest(reqTweet, async () => ({ response: { id_str: "12345", full_text: "kept" } }));
+    await completeReceipt(sql, tweetRes.receiptId);
+    await sql`UPDATE receipts SET created_at = ${oldAt}, completed_at = ${oldAt} WHERE id = ${tweetRes.receiptId}`;
+
+    const evalRes = await paidRequest(reqEval, async () => ({ response: { choices: [{ message: { content: '{"verdict":"keep"}', reasoning_content: "keep-eval-trace" } }] }, usage }));
+    await completeReceipt(sql, evalRes.receiptId);
+    await sql`UPDATE receipts SET created_at = ${oldAt}, completed_at = ${oldAt} WHERE id = ${evalRes.receiptId}`;
+
+    const recRes = await paidRequest(reqReceived, async () => ({ response: { choices: [{ message: { content: '{"unapplied":true}', reasoning_content: "keep" } }] }, usage }));
+    await sql`UPDATE receipts SET created_at = ${oldAt} WHERE id = ${recRes.receiptId}`;
+
+    const recentRes = await paidRequest(reqRecent, async () => ({ response: { choices: [{ message: { content: '{"fresh":true}', reasoning_content: "keep" } }] }, usage }));
+    await completeReceipt(sql, recentRes.receiptId);
+    await sql`UPDATE receipts SET created_at = ${recentAt}, completed_at = ${recentAt} WHERE id = ${recentRes.receiptId}`;
+
+    const count = await pruneCompletedReceiptResponses(cutoff);
+    assert.equal(count, 2, "only settled >60d non-eval chat and time-windowed collection payloads are compacted");
+    assert.equal(await pruneCompletedReceiptResponses(cutoff), 0, "compaction is idempotent");
+
+    const [slimmedChat] = await sql<{ status: string; request: Record<string, unknown>; response: Record<string, any>; usage: Record<string, unknown> }[]>`
+      SELECT status, request, response, usage FROM receipts WHERE id = ${oldChat.receiptId}`;
+    assert.equal(slimmedChat!.status, "completed");
+    assert.equal(slimmedChat!.request.promptVersion, "t1", "request summary stays intact for 90-day model analytics");
+    assert.equal(slimmedChat!.response.choices[0].message.reasoning_content, undefined, "reasoning trace is stripped");
+    assert.equal(slimmedChat!.response.choices[0].message.content, '{"ok":true}', "answer content stays intact");
+
+    // Re-running an untagged historical chat call reuses the slimmed receipt directly with zero provider hits.
+    const hitsBefore = provider.hits();
+    const reusedChat = await chatJson({
+      model: "deepseek-flash",
+      purpose: "group_article",
+      subject: chatSubject,
+      promptVersion: "t1",
+      system: "s",
+      user: `input ${chatSubject}`,
+      schema: z.object({ ok: z.boolean() }),
+    });
+    assert.equal(provider.hits() - hitsBefore, 0, "historical rerun never pays a second time");
+    assert.equal(reusedChat.reused, true);
+    assert.equal(reusedChat.receiptId, oldChat.receiptId);
+    assert.deepEqual(reusedChat.data, { ok: true });
+
+    // Windowed Jina feed blob is archived, and calling the exact archived key refuses rather than paying twice.
+    const [archivedJina] = await sql<{ response: unknown }[]>`SELECT response FROM receipts WHERE id = ${jinaRes.receiptId}`;
+    assert.equal(isArchivedReceiptResponse(archivedJina!.response), true);
+    let jinaSent = 0;
+    await assert.rejects(paidRequest(reqJina, async () => { jinaSent += 1; return { response: {} }; }), ReceiptArchivedError);
+    assert.equal(jinaSent, 0, "archived collection receipt never triggers a second paid call");
+
+    // Non-windowed single-tweet lookup, eval replays, uncompleted received rows, and recent rows stay untouched.
+    const [tweetRow] = await sql<{ response: unknown }[]>`SELECT response FROM receipts WHERE id = ${tweetRes.receiptId}`;
+    assert.deepEqual(tweetRow!.response, { id_str: "12345", full_text: "kept" });
+    const [evalRow] = await sql<{ response: Record<string, any> }[]>`SELECT response FROM receipts WHERE id = ${evalRes.receiptId}`;
+    assert.equal(evalRow!.response.choices[0].message.reasoning_content, "keep-eval-trace");
+    const [recRow] = await sql<{ response: Record<string, any> }[]>`SELECT response FROM receipts WHERE id = ${recRes.receiptId}`;
+    assert.equal(recRow!.response.choices[0].message.reasoning_content, "keep");
+    const [recentRow] = await sql<{ response: Record<string, any> }[]>`SELECT response FROM receipts WHERE id = ${recentRes.receiptId}`;
+    assert.equal(recentRow!.response.choices[0].message.reasoning_content, "keep");
+  } finally {
+    await sql`DELETE FROM receipts WHERE service = ${service} OR subject IN (${chatSubject}, ${reqJina.subject}, ${reqTweet.subject})`;
+  }
+});
+
+test("a saved receipt is returned while another transaction holds the service budget lock", async () => {
+  const req = { service: "deepseek", purpose: "test-reuse", identity: tag() };
+  const saved = await paidRequest(req, async () => ({response:{answer:42}}));
+  await sql.begin(async tx => {
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${"budget:" + req.service}))`;
+    const reuse = paidRequest(req, async () => { throw new Error("unexpected paid call"); });
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      assert.deepEqual(await Promise.race([reuse, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("receipt reuse waited for the budget lock")), 1500);
+      })]), { ...saved, reused:true });
+    } finally { clearTimeout(timer); }
+  });
+});
+
+test("a refused embedding connection records a retryable failed receipt", async t => {
+  const id = tag();
+  const saved = process.env.DASHSCOPE_API_KEY;
+  process.env.DASHSCOPE_API_KEY = "test-embedding";
+  t.mock.method(globalThis, "fetch", async () => {
+    throw new TypeError("fetch failed", {cause: Object.assign(new Error("connect failed"), {code: "ECONNREFUSED"})});
+  });
+  try {
+    await assert.rejects(ensureEmbeddings([{id, text: id}]), e => e instanceof ProviderRejectedError && e.retryable && e.status === null);
+    const [receipt] = await sql`SELECT status FROM receipts WHERE subject = ${`article:${id}`} AND purpose = 'embedding'`;
+    assert.equal(receipt?.status, "failed");
+  } finally {
+    if (saved === undefined) delete process.env.DASHSCOPE_API_KEY; else process.env.DASHSCOPE_API_KEY = saved;
+  }
+});
+
+test("collection retention settles only expired windowed reads and preserves billing and request metadata", async () => {
+  const old = new Date("2001-01-01Z"), cutoff = new Date("2001-02-01Z");
+  const payload = { choices: [{ message: { content: "original", reasoning_content: "trace" } }] };
+  for (const [service, purpose, status, archive] of [
+    ["jina", "arbitrary_reader", "received", false], ["jina", "arbitrary_reader", "completed", true],
+    ["jina", "source_listing", "received", true], ["jina", "source_detail", "received", true],
+    ["jina", "body_fallback", "received", true], ["socialdata", "monitor.scan", "completed", true],
+    ["socialdata", "source_fetch", "received", true], ["socialdata", "x_rename_check", "received", true],
+    ["socialdata", "monitor.lookback", "received", true], ["dajiala", "mp_history", "received", true],
+    ["socialdata", "tweet_context", "completed", false], ["socialdata", "x_article", "received", false],
+    ["socialdata", "monitor.context", "completed", false], ["dajiala", "mp_article", "completed", false],
+    ["jina", "eval_legacy", "received", false], ["jina", "eval_legacy", "completed", false],
+    ["jina", "error", "failed", false],
+    ["socialdata", "monitor.lookback", "unknown", false],
+  ] as const) {
+    await sql`INSERT INTO receipts (logical_key, service, purpose, status, subject, request, response, usage, cost,
+      cost_basis, currency, attempts, request_id, created_at, received_at, updated_at)
+      VALUES (${[service, purpose, status].join("/")}, ${service}, ${purpose}, ${status}, 'archive-fixture',
+        ${sql.json({ archive })}, ${sql.json(payload)}, '{"units":13}', 1.25, 'actual', 'CNY', 2, 'trace-id', ${old}, NULL, ${old})`;
+  }
+  const ledger = () => sql`SELECT to_jsonb(r) - ARRAY['status','response','completed_at'] AS metadata
+    FROM receipts r WHERE subject='archive-fixture' ORDER BY id`;
+  const before = (await ledger()).map(r => r.metadata);
+  assert.equal(await pruneCompletedReceiptResponses(cutoff), 9);
+  assert.deepEqual((await ledger()).map(r => r.metadata), before);
+  for (const row of await sql`SELECT status, response, completed_at, request, logical_key FROM receipts WHERE subject='archive-fixture'`) {
+    assert.deepEqual(row.response, row.request.archive ? { _archived: true } : payload, row.logical_key);
+    assert.equal(row.status, row.request.archive ? "completed" : row.logical_key.split("/")[2]);
+    assert.deepEqual(row.completed_at, row.request.archive ? old : null);
+  }
+  assert.equal(await pruneCompletedReceiptResponses(cutoff), 0);
+});
+
+test("receipt compaction continues past the first thousand collections and chat responses", async () => {
+  await sql`INSERT INTO receipts (logical_key, service, purpose, status, created_at, response)
+    SELECT family || n, family, 'read', 'completed', '1999-01-01', '{"choices":[{"message":{"content":"value"}}]}'
+    FROM unnest(ARRAY['jina','batch-chat']) family CROSS JOIN generate_series(1,1001) n`;
+  const before = new Date("2000-01-01Z");
+  assert.equal(await pruneCompletedReceiptResponses(before), 2002);
+  assert.equal(await pruneCompletedReceiptResponses(before), 0);
 });

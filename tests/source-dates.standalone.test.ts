@@ -3,7 +3,7 @@
 // and TZ=Asia/Shanghai to see both).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeReport } from "@aihot/backend/events/relate";
+import { batchUser, describeReport } from "@aihot/backend/events/relate";
 import { readable } from "@aihot/backend/content/extract";
 import { parseLooseDate, readPublicationDate, readRelativeDate, describePublicationTime } from "@aihot/backend/sources/dates";
 
@@ -45,6 +45,38 @@ test('"at" between the date and the time joins them like a space', () => {
   assert.equal(iso("2026-09-26 at 10:30"), "2026-09-26T02:30:00.000Z");
   assert.equal(iso("09/26/2026 at 10:30"), "2026-09-26T02:30:00.000Z");
   assert.deepEqual(readPublicationDate("2026-09-26 at 10:30").publicationTime, "2026-09-26T02:30:00.000Z");
+});
+
+test("a Japanese time written with 時 and 分 keeps its clock", () => {
+  // ITmedia's news list prints "2026年11月25日 15時12分" (https://www.itmedia.co.jp/news/).
+  assert.equal(iso("2026年11月25日 15時12分"), "2026-11-25T07:12:00.000Z");
+  assert.equal(iso("2026年11月25日 15時12分", "+09:00"), "2026-11-25T06:12:00.000Z");
+  assert.equal(iso("2026年11月25日 15時12分30秒"), "2026-11-25T07:12:30.000Z");
+  assert.equal(iso("2026年11月25日 午後3時12分"), "2026-11-25T07:12:00.000Z");
+  assert.equal(iso("2026年11月25日 午前3時12分"), "2026-11-24T19:12:00.000Z");
+  assert.equal(readPublicationDate("2026年11月25日 15時12分").publicationTime, "2026-11-25T07:12:00.000Z");
+  // A weekday between the day and the clock ("2026年11月27日（金）16時47分") is a clock these rules do
+  // not reach, so the date keeps only its calendar day instead of claiming that midnight.
+  assert.deepEqual(readPublicationDate("2026年11月27日（金）16時47分"), {
+    publishedAt: new Date("2026-11-26T16:00:00.000Z"),
+    publicationTime: "2026-11-27",
+  });
+  // An AM/PM there is no reason to drop the day either.
+  assert.deepEqual(readPublicationDate("2026年11月27日（金）午後4時47分"), {
+    publishedAt: new Date("2026-11-26T16:00:00.000Z"),
+    publicationTime: "2026-11-27",
+  });
+  // The space between the day and the hour is kept, and one-digit minutes and seconds still read.
+  assert.equal(iso("2026/11/2 9時47分"), "2026-11-02T01:47:00.000Z");
+  assert.equal(iso("2026年11月27日 9時7分"), "2026-11-27T01:07:00.000Z");
+  assert.equal(iso("2026年11月27日 午後4時47分7秒"), "2026-11-27T08:47:07.000Z");
+  // The AM/PM of a later time is no part of the clock read.
+  assert.equal(iso("2026年11月27日 4:47（更新：午後5時30分）"), "2026-11-26T20:47:00.000Z");
+  // 午前/午後 right after a numeric day keeps the day apart from the hour.
+  assert.equal(iso("2026/11/2午前9時47分"), "2026-11-02T01:47:00.000Z");
+  assert.equal(iso("2026/11/3午後4時47分"), "2026-11-03T08:47:00.000Z");
+  // A clock inside parentheses goes unread, so the date stays a calendar day.
+  assert.equal(readPublicationDate("Nov 27, 2026 (午後4時47分)").publicationTime, "2026-11-27");
 });
 
 test("an abbreviated month may end with a period", () => {
@@ -159,6 +191,15 @@ test('grouping distinguishes a publication day from an exact instant', () => {
   assert.doesNotMatch(text, /15:00/);
 });
 
+// Evidence past the first 6,000 characters of a long body reaches grouping, for the new report and the selected reading alike.
+test('grouping sees late evidence in a long body on both sides', () => {
+  const sourceText = '前'.repeat(6500) + '后半部的独立分析证据';
+  const report = { title: '研究发布后的长文解读', source: 'Example', firstParty: false, at: new Date(), summary: '概述', sourceText };
+  const prompt = batchUser(report, [], '新报道', [{ report: { ...report, sourceText: null }, sourceText }]);
+  assert.equal(prompt.split('后半部的独立分析证据').length - 1, 2);
+  assert.ok(describeReport({ ...report, sourceText: '短正文' }, '新报道').includes('短正文'));
+});
+
 test("legacy JSON and RSS formats keep their source date and zone", () => {
   for (const tz of ["UTC", "Asia/Shanghai", "America/New_York"]) {
     const previous = process.env.TZ;
@@ -212,6 +253,16 @@ test("a byline ahead of the date in the same element is no part of it", () => {
   assert.deepEqual(readRelativeDate("20社 · 昨天 09:00", now), readRelativeDate("昨天 09:00", now));
 });
 
+test("an element that opens with the separator ahead of its date is read as the date alone", () => {
+  const now = new Date("2026-10-24T10:30:00.000Z");
+  // A listing that prints no byline still starts its date element with the separator: "· 37分钟前", "· 2小时前".
+  assert.deepEqual(readRelativeDate("· 2小时前", now), readRelativeDate("2小时前", now));
+  assert.deepEqual(readRelativeDate("· 37分钟前", now), readRelativeDate("37分钟前", now));
+  assert.deepEqual(readRelativeDate("· 今天 15:46", now), readRelativeDate("今天 15:46", now));
+  // Attached to the words, "·" is punctuation inside one text, not a separator: still no date.
+  assert.deepEqual(readRelativeDate("·今天 15:46", now), { publishedAt: null, publicationTime: null });
+});
+
 test("an age in short English units reads like the long ones", () => {
   const now = new Date("2026-10-24T10:30:00.000Z");
   // DealStreetAsia and TNW listings: "16h ago", "29m ago".
@@ -225,4 +276,16 @@ test("today's time inside other text, or no real time, is no date", () => {
   for (const v of ["据说今天 15:46 发布", "今天 25:00", "今天 15:61", "版面之外·今天 15:46 1.1万", "关于·两天前开业的店", "甲·乙·今天 15:46", "·今天 15:46", "16h", "29 m ago later"]) {
     assert.deepEqual(readRelativeDate(v, now), { publishedAt: null, publicationTime: null }, v);
   }
+});
+
+test("complete day-month-year dates accept the publisher's punctuation", () => {
+  assert.equal(parseLooseDate("07 October, 2026", "+04:00")?.toISOString(), "2026-10-06T20:00:00.000Z");
+  assert.equal(parseLooseDate("Published 07 October, 2026", "+08:00")?.toISOString(), "2026-10-06T16:00:00.000Z");
+  assert.equal(parseLooseDate("October 7, 2026", "+00:00")?.toISOString(), "2026-10-07T00:00:00.000Z");
+  for (const value of ["31 April, 2026", "29 February, 2026", "07 Never, 2026", "October, 2026"]) assert.equal(parseLooseDate(value), null, value);
+});
+
+test("compact publication timestamps retain wall-clock seconds without accepting version numbers or invalid dates", () => {
+  assert.equal(parseLooseDate("20260930210715", "+08:00")?.toISOString(), "2026-09-30T13:07:15.000Z");
+  for (const value of ["20260230210715", "20260930250715", "20260930216015", "20260930210760", "202609302107", "version 20260930210715"]) assert.equal(parseLooseDate(value), null, value);
 });
