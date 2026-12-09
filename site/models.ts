@@ -7,6 +7,10 @@ export type { ModelPreset } from "@aihot/contracts/site-config";
 
 /** 具名的模型示例（每个要配自己的密钥）。用不上可以删掉。 */
 export const PRESETS: Record<string, ModelPreset> = {
+  "aihub-flash-think": {
+    service: "llm", model: "deepseek-v4.1-flash", baseUrlEnv: "LLM_BASE_URL", apiKeyEnv: "LLM_API_KEY",
+    extra: { thinking: { type: "enabled" }, reasoning_effort: "medium" }, reasoningTokens: 4000, jsonMode: true, systemInUser: true,
+  },
   // GLM 5.3 Flash always reasons; the lowest effort keeps short structured tasks fast.
   "glm-5.3-flash": {
     service: "zhipu", model: "glm-5.3-flash", baseUrlEnv: "ZHIPU_BASE_URL", apiKeyEnv: "ZHIPU_API_KEY",
@@ -23,9 +27,15 @@ export const PRESETS: Record<string, ModelPreset> = {
   "deepseek-flash": {
     service: "deepseek", model: "deepseek-flash", baseUrlEnv: "DEEPSEEK_BASE_URL", apiKeyEnv: "DEEPSEEK_API_KEY",
     extra: { thinking: { type: "disabled" } }, jsonMode: true,
+    fallbackFor: {
+      prefilter: "default", score: "default", understand: "default", summarize: "default", wording: "default", structure: "default",
+      group: "default", groupReview: "default", digest: "default", report: "default", translate: "default", feedback: "default",
+    },
   },
   "deepseek-flash-think": {
     service: "deepseek", model: "deepseek-flash", baseUrlEnv: "DEEPSEEK_BASE_URL", apiKeyEnv: "DEEPSEEK_API_KEY", reasoningTokens: 4000, jsonMode: true,
+    extra: { thinking: { type: "enabled" }, reasoning_effort: "medium" },
+    fallbackFor: { score: "aihub-flash-think", group: "aihub-flash-think", groupReview: "aihub-flash-think" },
   },
   "qwen3.7-flash": {
     service: "dashscope", model: "qwen3.7-flash", baseUrlEnv: "DASHSCOPE_BASE_URL", apiKeyEnv: "DASHSCOPE_API_KEY",

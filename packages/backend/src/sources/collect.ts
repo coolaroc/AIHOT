@@ -18,6 +18,7 @@ import { fetchJsonList } from "./json-list.ts";
 import { fetchXSearch, planXShards, readXSearch, shardHandle, shardQuery, selfThreadHandle, SHARDABLE_SQL, tweetToCandidate, type XBacklog } from "./x.ts";
 import { FetchError, type Candidate, type SourceRow } from "./types.ts";
 import { readsWhole, usePace } from "./uses.ts";
+import { serverModules } from "../modules.ts";
 import { pageFetchable } from "../content/extract.ts";
 import { fetchArticleCover, hasPicture, type Cover } from "../content/cover.ts";
 
@@ -542,8 +543,8 @@ const sharded = () => sql`kind = 'x_search' AND config->>'query' ~* ${SHARDABLE_
 
 /** Every minute: a shard is read when any of its accounts is due, all of them at once. */
 async function scheduleXShards(): Promise<number> {
-  const rows = await sql<Array<Pick<SourceRow, "id" | "kind" | "config" | "cursor" | "participation_mode"> & { due: boolean }>>`
-    SELECT id, kind, config, cursor, participation_mode, (next_fetch_at IS NULL OR next_fetch_at <= now()) AS due
+  const rows = await sql<Array<Pick<SourceRow, "id" | "kind" | "config" | "cursor" | "participation_mode" | "interval_minutes"> & { due: boolean }>>`
+    SELECT id, kind, config, cursor, participation_mode, interval_minutes, (next_fetch_at IS NULL OR next_fetch_at <= now()) AS due
     FROM sources WHERE enabled AND ${sharded()}`;
   const due = new Set(rows.filter((r) => r.due).map((r) => r.id));
   let enqueued = 0;
@@ -576,16 +577,25 @@ const shardMinutes = (mode: string, uses: readonly string[]) => X_SHARD_MINUTES[
 
 /** Listings read through Jina, paid per read. */
 const paidListing = sql`coalesce(config->>'url', '') LIKE 'https://r.jina.ai/%'`;
-/** They are not looked at more than hourly: busy ones would outrun Jina's daily budget. */
+/** Default hourly floor: busy ones would outrun Jina's daily budget; a site's fixed pace is explicit. */
 const PAID_LISTING_FLOOR = 60;
+
+/** The first installed module to set a fixed pace owns it; otherwise the engine adapts it. */
+function fixedInterval(source: Pick<SourceRow, "id" | "tier">): number | undefined {
+  for (const module of serverModules()) {
+    const minutes = module.sourceInterval?.(source);
+    if (minutes !== undefined) return minutes;
+  }
+  return undefined;
+}
 
 /**
  * Daily: adapt each source's interval to its recent output (active 15 min … quiet 120 min).
- * hot_signal sources are allowed to be slower; the source's other uses may ask for it sooner.
+ * hot_signal sources are allowed to be slower; a module may fix the pace and uses may ask for it sooner.
  */
 export async function adaptIntervals(): Promise<{ updated: number }> {
-  const rows = await sql<Array<Pick<SourceRow, "id" | "participation_mode" | "uses" | "kind" | "config" | "cursor"> & { paid_listing: boolean; per_day: number }>>`
-    SELECT s.id, s.participation_mode, s.uses, s.kind, s.config, s.cursor, ${paidListing} AS paid_listing,
+  const rows = await sql<Array<Pick<SourceRow, "id" | "tier" | "participation_mode" | "uses" | "kind" | "config" | "cursor"> & { paid_listing: boolean; per_day: number }>>`
+    SELECT s.id, s.tier, s.participation_mode, s.uses, s.kind, s.config, s.cursor, ${paidListing} AS paid_listing,
       (SELECT count(*) FROM articles a WHERE a.source_id = s.id AND a.discovered_at > now() - interval '7 days' AND NOT a.backfill) / 7.0 AS per_day
     FROM sources s WHERE s.enabled AND s.kind IN ('rss', 'web_list', 'json_list', 'x_search')`;
   let updated = 0;
@@ -598,25 +608,28 @@ export async function adaptIntervals(): Promise<{ updated: number }> {
     const min = r.paid_listing ? PAID_LISTING_FLOOR : 15;
     // X accounts read by shard follow the shard's pace, whatever their own volume.
     const own = shardHandle(r) ? shardMinutes(r.participation_mode, r.uses) : perDay <= 0.15 ? max : Math.round(Math.min(max, Math.max(min, (24 * 60) / (perDay * 3))));
-    // Another use may want the source sooner, never later, and a paid listing still waits its hour.
-    const target = Math.max(min, Math.min(own, usePace(r.uses)));
-    const res = await sql`UPDATE sources SET interval_minutes = ${target} WHERE id = ${r.id} AND interval_minutes <> ${target}`;
+    const fixed = fixedInterval(r);
+    const target = fixed === undefined ? Math.max(min, Math.min(own, usePace(r.uses))) : Math.min(fixed, usePace(r.uses));
+    const res = await sql`UPDATE sources SET interval_minutes = ${target},
+      next_fetch_at = CASE WHEN next_fetch_at IS NULL THEN NULL ELSE LEAST(next_fetch_at, now() + make_interval(mins => ${target})) END
+      WHERE id = ${r.id} AND interval_minutes <> ${target}`;
     updated += res.count;
   }
   return { updated };
 }
 
 /**
- * A source's uses just changed: from now it waits no longer than they allow, and no longer than that for its next
- * read. A faster pace it already has stays, and a paid listing still waits its hour; the next daily adaptation
- * weighs its output as usual. Kinds read on another trigger (WeChat accounts, outside reports) keep theirs.
+ * Apply the installed module's fixed pace or the source's uses immediately after an admin edit.
+ * Without a fixed pace, faster existing intervals and the paid-listing floor stay as they are.
+ * Kinds read on another trigger (WeChat accounts, outside reports) keep theirs.
  */
-export async function applyUsePace(id: string): Promise<void> {
-  const [s] = await sql<{ uses: string[]; interval_minutes: number; paid_listing: boolean }[]>`
-    SELECT uses, interval_minutes, ${paidListing} AS paid_listing FROM sources WHERE id = ${id} AND kind IN ('rss', 'web_list', 'json_list', 'x_search')`;
+export async function applySourcePace(id: string): Promise<void> {
+  const [s] = await sql<{ id: string; tier: string; uses: string[]; interval_minutes: number; paid_listing: boolean }[]>`
+    SELECT id, tier, uses, interval_minutes, ${paidListing} AS paid_listing FROM sources WHERE id = ${id} AND kind IN ('rss', 'web_list', 'json_list', 'x_search')`;
   if (!s) return;
-  const capped = Math.min(s.interval_minutes, usePace(s.uses));
-  const target = s.paid_listing ? Math.max(PAID_LISTING_FLOOR, capped) : capped;
+  const fixed = fixedInterval(s);
+  const capped = Math.min(fixed ?? s.interval_minutes, usePace(s.uses));
+  const target = fixed === undefined && s.paid_listing ? Math.max(PAID_LISTING_FLOOR, capped) : capped;
   await sql`UPDATE sources SET interval_minutes = ${target}, next_fetch_at = LEAST(coalesce(next_fetch_at, now()), now() + make_interval(mins => ${target}))
     WHERE id = ${id}`;
 }

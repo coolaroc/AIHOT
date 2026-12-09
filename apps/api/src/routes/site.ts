@@ -15,6 +15,7 @@ import { loadChangelog, siteMeta } from "@aihot/backend/site/meta";
 import { loadContact, loadMakerAvatar } from "@aihot/backend/site/contact";
 import { loadSiteStats } from "@aihot/backend/site/stats";
 import { itemAvailability } from "@aihot/backend/publication/availability";
+import { normalizeSymbolFilter } from "@aihot/backend/publication/items";
 import { listTopicSummaries, loadTopicPage, topicBrowseLinks } from "@aihot/backend/publication/topics";
 import { registerFeedback } from "./feedback.ts";
 import { loadHot, loadStoryDetail, resolveStory } from "@aihot/backend/publication/stories";
@@ -46,6 +47,7 @@ export interface FilterParams {
   channel: ChannelKey;
   category: CategoryKey | null;
   tag: string | null;
+  symbol?: string | null;
 }
 
 export function parseFilters(q: Record<string, string>): FilterParams {
@@ -54,7 +56,10 @@ export function parseFilters(q: Record<string, string>): FilterParams {
   const category = q.category ?? null;
   if (category !== null && !isCategoryKey(category)) throw new BadRequest("invalid category");
   const tag = q.tag?.trim() ? q.tag.trim().slice(0, 60) : null;
-  return { channel, category: category as CategoryKey | null, tag };
+  const rawSymbol = q.symbol?.trim() ? q.symbol.trim().slice(0, 24) : null;
+  const symbol = rawSymbol ? normalizeSymbolFilter(rawSymbol) : null;
+  if (rawSymbol && !symbol) throw new BadRequest("invalid symbol");
+  return { channel, category: category as CategoryKey | null, tag, ...(symbol ? { symbol } : {}) };
 }
 
 export function registerSite(app: FastifyInstance) {
@@ -66,7 +71,7 @@ export function registerSite(app: FastifyInstance) {
     const q = looseQuery(req);
     const filters = parseFilters(q);
     const limit = Math.min(Math.max(Number(q.limit) || 20, 1), 40);
-    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !q.cursor;
+    const unfiltered = filters.channel === "all" && !filters.category && !filters.tag && !filters.symbol && !q.cursor;
     const [data, hot] = await Promise.all([
       loadTimeline({ ...filters, cursor: q.cursor || null, limit }),
       unfiltered ? loadHotStrip() : null,

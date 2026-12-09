@@ -14,7 +14,13 @@ const BY_SYSTEM = new Map<string, AnalysisStep>([
 /** The step of a chat request, from its body as the provider receives it; the title/summary prompt comes without a system message. */
 export function analysisStep(body: string): AnalysisStep {
   const { messages } = JSON.parse(body) as { messages: Array<{ role: string; content: unknown }> };
-  if (messages[0]?.role !== "system") return "summarize";
+  if (messages[0]?.role !== "system") {
+    const content = messages[0]?.content;
+    if (typeof content === "string") {
+      for (const [system, step] of BY_SYSTEM) if (content.startsWith(`${system}\n\n`)) return step;
+    }
+    return "summarize";
+  }
   const step = BY_SYSTEM.get(String(messages[0].content));
   if (!step) throw new Error(`not a request of the article analysis: ${String(messages[0].content).slice(0, 80)}`);
   return step;

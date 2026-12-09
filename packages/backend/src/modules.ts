@@ -165,6 +165,8 @@ export interface RequestNotices {
 export interface ServerModule {
   /** Its folder under modules/. */
   name: string;
+  /** Fixed collection interval in minutes for a source (sources/collect.ts); undefined keeps output-based adaptation. */
+  sourceInterval?: (source: { id: string; tier: string }) => number | undefined;
   /** Explicitly trusted editorial source IDs whose selection is decided by their publisher, never by a T1 label. */
   trustedEditorialSources?: readonly string[];
   /** Sources whose selected articles keep independent cards/seats without changing admission or event identity (publication/rules.ts, scope.ts). */

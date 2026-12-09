@@ -71,11 +71,11 @@ after(async () => {
 
 test("shards keep to the query length and account limits, per participation mode", () => {
   const long = Array.from({ length: 60 }, (_, i) => ({
-    id: `s${String(i).padStart(2, "0")}`, kind: "x_search" as const, participation_mode: (i % 2 ? "hot_signal" : "editorial") as "hot_signal" | "editorial",
+    id: `s${String(i).padStart(2, "0")}`, kind: "x_search" as const, participation_mode: (i % 2 ? "hot_signal" : "editorial") as "hot_signal" | "editorial", interval_minutes: 30,
     config: { query: `from:handle_${String(i).padStart(8, "0")} -filter:replies`, ...(i % 3 === 0 ? { publisherRole: "organization" } : {}) }, cursor: { lastTweetId: "1" },
   }));
-  const own = { id: "s99", kind: "x_search" as const, participation_mode: "editorial" as const, config: { query: "from:elonmusk -filter:replies (Grok OR xAI)" }, cursor: { lastTweetId: "1" } };
-  const fresh = { id: "s98", kind: "x_search" as const, participation_mode: "editorial" as const, config: { query: "from:newaccount -filter:replies" }, cursor: null };
+  const own = { id: "s99", kind: "x_search" as const, participation_mode: "editorial" as const, interval_minutes: 30, config: { query: "from:elonmusk -filter:replies (Grok OR xAI)" }, cursor: { lastTweetId: "1" } };
+  const fresh = { id: "s98", kind: "x_search" as const, participation_mode: "editorial" as const, interval_minutes: 30, config: { query: "from:newaccount -filter:replies" }, cursor: null };
   const shards = planXShards([...long, own, fresh]);
   assert.deepEqual(shards.flatMap((s) => s.sourceIds).sort(), long.map((s) => s.id).sort(), "a query of its own and a first fetch stay out");
   for (const s of shards) {
@@ -85,6 +85,13 @@ test("shards keep to the query length and account limits, per participation mode
     assert.ok(s.sourceIds.every((id) => long.find((l) => l.id === id)!.participation_mode === s.mode), "modes are not mixed");
   }
   assert.deepEqual(planXShards([...long].reverse()).map((s) => s.key), shards.map((s) => s.key), "the same sources give the same shards");
+  const paced = long.map((source, i) => ({ ...source, interval_minutes: i % 3 === 0 ? 15 : 30 }));
+  const pacedShards = planXShards(paced);
+  assert.deepEqual(pacedShards.flatMap((s) => s.sourceIds).sort(), paced.map((s) => s.id).sort());
+  for (const shard of pacedShards) {
+    assert.equal(new Set(shard.sourceIds.map((id) => paced.find((source) => source.id === id)!.interval_minutes)).size, 1,
+      "ordinary accounts must not be polled at the priority accounts' faster pace");
+  }
 });
 
 test("one search reads a shard; each account gets its own posts, run and watermark", async () => {
@@ -195,6 +202,16 @@ test("due accounts are scheduled by shard, not one by one", async () => {
   const shard = jobs.find((j) => j.name === "sources.fetch-x");
   assert.ok(shard, "the shard with the due account is enqueued");
   assert.ok(IDS.every((id) => jobs.some((j) => j.data.sourceIds?.includes(id))), "all its accounts are read together");
+  await sql`DELETE FROM pgboss.job WHERE name = 'sources.fetch-x'`;
+  await sql`UPDATE sources SET interval_minutes = 30, next_fetch_at = now() + interval '30 minutes' WHERE id IN ${sql(IDS)}`;
+  await sql`UPDATE sources SET interval_minutes = 15, next_fetch_at = now() - interval '1 minute' WHERE id = ${IDS[1]!}`;
+  try {
+    await scheduleDueSources();
+    const paced = await sql<{ data: { sourceIds: string[] } }[]>`SELECT data FROM pgboss.job WHERE name = 'sources.fetch-x'`;
+    assert.deepEqual(paced.flatMap((j) => j.data.sourceIds), [IDS[1]], "only the due priority account is scheduled");
+  } finally {
+    await sql`UPDATE sources SET interval_minutes = 30 WHERE id IN ${sql(IDS)}`;
+  }
 });
 
 

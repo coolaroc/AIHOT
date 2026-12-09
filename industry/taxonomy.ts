@@ -190,3 +190,145 @@ export const IDENTITY_CONTEXT_ALIASES: ReadonlyArray<{ entityId: string; pattern
   { entityId: "slowmist", pattern: /@SlowMist_Team\b|@evilcos\b/i },
   { entityId: "peckshield", pattern: /@PeckShieldAlert\b/i },
 ];
+
+// ── 市场标的与代币规范词表（供结构抽取与下游信号联动） ────────────────────────────────────
+
+export interface AssetAliasEntry {
+  symbol: string;
+  kind: "crypto" | "us_stock" | "macro";
+  /** 可匹配原文证据的规范别名（小写或中文），用于防止模型臆造未在原文出现的标的。 */
+  aliases: readonly string[];
+}
+
+/**
+ * 项目/机构/币种与规范交易代码的映射表。
+ * 用于把模型抽出的项目名或别称（如 Curve、Lido、Coinbase、MicroStrategy）规范为统一 ticker（CRV、LDO、COIN、MSTR）。
+ */
+export const MARKET_ASSET_CATALOG: readonly AssetAliasEntry[] = [
+  // 主流加密资产与生态代币
+  { symbol: "BTC", kind: "crypto", aliases: ["btc", "bitcoin", "比特币", "大饼", "satoshi"] },
+  { symbol: "ETH", kind: "crypto", aliases: ["eth", "ethereum", "以太坊", "以太", "ether", "vitalik"] },
+  { symbol: "SOL", kind: "crypto", aliases: ["sol", "solana", "索拉纳"] },
+  { symbol: "BNB", kind: "crypto", aliases: ["bnb", "binance", "币安", "bnb chain", "bsc"] },
+  { symbol: "XRP", kind: "crypto", aliases: ["xrp", "ripple", "瑞波"] },
+  { symbol: "DOGE", kind: "crypto", aliases: ["doge", "dogecoin", "狗狗币"] },
+  { symbol: "ADA", kind: "crypto", aliases: ["ada", "cardano", "卡尔达诺"] },
+  { symbol: "TRX", kind: "crypto", aliases: ["trx", "tron", "波场"] },
+  { symbol: "AVAX", kind: "crypto", aliases: ["avax", "avalanche", "雪崩"] },
+  { symbol: "SUI", kind: "crypto", aliases: ["sui", "mysten labs", "sui network"] },
+  { symbol: "APT", kind: "crypto", aliases: ["apt", "aptos", "aptos labs"] },
+  { symbol: "TON", kind: "crypto", aliases: ["ton", "toncoin", "the open network"] },
+  { symbol: "HYPE", kind: "crypto", aliases: ["hype", "hyperliquid", "hyperevm", "hyper foundation"] },
+  { symbol: "LINK", kind: "crypto", aliases: ["link", "chainlink", "ccip"] },
+  { symbol: "UNI", kind: "crypto", aliases: ["uni", "uniswap", "unichain"] },
+  { symbol: "AAVE", kind: "crypto", aliases: ["aave", "avara", "gho"] },
+  { symbol: "SKY", kind: "crypto", aliases: ["sky", "mkr", "maker", "makerdao", "usds"] },
+  { symbol: "LDO", kind: "crypto", aliases: ["ldo", "lido", "lido finance", "steth"] },
+  { symbol: "CRV", kind: "crypto", aliases: ["crv", "curve", "curve finance", "crvusd"] },
+  { symbol: "ENA", kind: "crypto", aliases: ["ena", "ethena", "usde", "ethena labs"] },
+  { symbol: "PENDLE", kind: "crypto", aliases: ["pendle", "pendle finance"] },
+  { symbol: "ONDO", kind: "crypto", aliases: ["ondo", "ondo finance"] },
+  { symbol: "ARB", kind: "crypto", aliases: ["arb", "arbitrum", "offchain labs"] },
+  { symbol: "OP", kind: "crypto", aliases: ["op", "optimism", "op labs", "superchain"] },
+  { symbol: "STRK", kind: "crypto", aliases: ["strk", "starknet", "starkware"] },
+  { symbol: "ZK", kind: "crypto", aliases: ["zk", "zksync", "matter labs"] },
+  { symbol: "POL", kind: "crypto", aliases: ["pol", "matic", "polygon", "polygon labs"] },
+  { symbol: "TIA", kind: "crypto", aliases: ["tia", "celestia", "celestia labs"] },
+  { symbol: "EIGEN", kind: "crypto", aliases: ["eigen", "eigenlayer", "eigenda", "eigencloud"] },
+  { symbol: "OKB", kind: "crypto", aliases: ["okb", "okx", "欧易", "x layer"] },
+  { symbol: "USDT", kind: "crypto", aliases: ["usdt", "tether", "泰达"] },
+  { symbol: "USDC", kind: "crypto", aliases: ["usdc", "usd coin"] },
+  { symbol: "PEPE", kind: "crypto", aliases: ["pepe"] },
+  { symbol: "SHIB", kind: "crypto", aliases: ["shib", "shiba inu"] },
+  { symbol: "WIF", kind: "crypto", aliases: ["wif", "dogwifhat"] },
+  { symbol: "BONK", kind: "crypto", aliases: ["bonk"] },
+  { symbol: "LTC", kind: "crypto", aliases: ["ltc", "litecoin", "莱特币"] },
+  { symbol: "BCH", kind: "crypto", aliases: ["bch", "bitcoin cash", "比特币现金"] },
+  { symbol: "NEAR", kind: "crypto", aliases: ["near", "near protocol"] },
+  { symbol: "TAO", kind: "crypto", aliases: ["tao", "bittensor"] },
+  { symbol: "RENDER", kind: "crypto", aliases: ["render", "rndr", "render network"] },
+  { symbol: "FET", kind: "crypto", aliases: ["fet", "fetch.ai", "artificial superintelligence"] },
+  { symbol: "WLD", kind: "crypto", aliases: ["wld", "worldcoin", "world network"] },
+  { symbol: "JUP", kind: "crypto", aliases: ["jup", "jupiter"] },
+  { symbol: "PYTH", kind: "crypto", aliases: ["pyth", "pyth network"] },
+  { symbol: "RAY", kind: "crypto", aliases: ["ray", "raydium"] },
+  { symbol: "SEI", kind: "crypto", aliases: ["sei", "sei network"] },
+  { symbol: "INJ", kind: "crypto", aliases: ["inj", "injective"] },
+  { symbol: "DOT", kind: "crypto", aliases: ["dot", "polkadot", "波卡"] },
+  { symbol: "ATOM", kind: "crypto", aliases: ["atom", "cosmos"] },
+  { symbol: "FIL", kind: "crypto", aliases: ["fil", "filecoin"] },
+  { symbol: "AR", kind: "crypto", aliases: ["ar", "arweave"] },
+  { symbol: "ICP", kind: "crypto", aliases: ["icp", "internet computer"] },
+  { symbol: "BERA", kind: "crypto", aliases: ["bera", "berachain"] },
+  { symbol: "MON", kind: "crypto", aliases: ["mon", "monad"] },
+  { symbol: "TRUMP", kind: "crypto", aliases: ["trump", "official trump"] },
+  { symbol: "WLFI", kind: "crypto", aliases: ["wlfi", "world liberty financial"] },
+  { symbol: "PUMP", kind: "crypto", aliases: ["pump", "pump.fun", "pumpfun"] },
+  { symbol: "ASTER", kind: "crypto", aliases: ["aster"] },
+  // 加密概念股与美股核心标的（联动链上美股 / HL HIP-3）
+  { symbol: "COIN", kind: "us_stock", aliases: ["coin", "coinbase"] },
+  { symbol: "MSTR", kind: "us_stock", aliases: ["mstr", "microstrategy", "strategy inc"] },
+  { symbol: "CRCL", kind: "us_stock", aliases: ["crcl", "circle"] },
+  { symbol: "HOOD", kind: "us_stock", aliases: ["hood", "robinhood"] },
+  { symbol: "MARA", kind: "us_stock", aliases: ["mara", "mara holdings", "marathon digital"] },
+  { symbol: "RIOT", kind: "us_stock", aliases: ["riot", "riot platforms"] },
+  { symbol: "CLSK", kind: "us_stock", aliases: ["clsk", "cleanspark"] },
+  { symbol: "SBET", kind: "us_stock", aliases: ["sbet", "sharplink"] },
+  { symbol: "BMNR", kind: "us_stock", aliases: ["bmnr", "bitmine"] },
+  { symbol: "NVDA", kind: "us_stock", aliases: ["nvda", "nvidia", "英伟达"] },
+  { symbol: "TSLA", kind: "us_stock", aliases: ["tsla", "tesla", "特斯拉"] },
+  { symbol: "AAPL", kind: "us_stock", aliases: ["aapl", "apple", "苹果"] },
+  { symbol: "MSFT", kind: "us_stock", aliases: ["msft", "microsoft", "微软"] },
+  { symbol: "META", kind: "us_stock", aliases: ["meta", "meta platforms"] },
+  { symbol: "AMZN", kind: "us_stock", aliases: ["amzn", "amazon", "亚马逊"] },
+  { symbol: "GOOGL", kind: "us_stock", aliases: ["googl", "goog", "alphabet", "google", "谷歌"] },
+  { symbol: "AMD", kind: "us_stock", aliases: ["amd"] },
+  { symbol: "PLTR", kind: "us_stock", aliases: ["pltr", "palantir"] },
+  { symbol: "SPY", kind: "us_stock", aliases: ["spy", "s&p 500", "标普500"] },
+  { symbol: "QQQ", kind: "us_stock", aliases: ["qqq", "nasdaq 100", "纳斯达克"] },
+  // 宏观整体催化
+  { symbol: "MACRO", kind: "macro", aliases: ["macro", "美联储", "fed", "fomc", "cpi", "pce", "非农", "降息", "加息", "鲍威尔", "关税", "财政部"] },
+] as const;
+
+/** 不得当作可交易代码输出的常见行业缩写、无币实体与泛称（先经 MARKET_ASSET_CATALOG 归一化后再过滤）。 */
+export const NON_ASSET_SYMBOLS: ReadonlySet<string> = new Set([
+  "BASE", "DEFI", "CEFI", "WEB3", "LAYER1", "LAYER2", "LAYER3", "L1", "L2", "L3",
+  "NFT", "DAO", "ETF", "SEC", "CFTC", "FED", "FOMC", "CPI", "PCE", "GDP", "NFP",
+  "RWA", "TVL", "APR", "APY", "MEV", "DEX", "CEX", "KYC", "AML", "OTC", "P2P",
+  "AI", "API", "SDK", "RPC", "EVM", "SVM", "POS", "POW", "ZKVM", "FHE", "MPC",
+  "USD", "CNY", "RMB", "EUR", "JPY", "KRW", "HKD", "GBP", "US", "USA", "EU", "UK", "HK",
+  "CEO", "CTO", "CFO", "COO", "IPO", "VC", "PR", "VIP", "TV", "OS", "UI", "UX",
+  "CRYPTO", "TOKEN", "COINBASE", "POLYMARKET", "PARADIGM", "SLOWMIST", "PECKSHIELD", "CERTIK", "FLASHBOTS", "VITALIK",
+  "STABLECOIN", "EXCHANGE", "MEME", "GAMEFI", "DEPIN", "RESTAKING", "ROLLUP",
+]);
+
+/** 与 ENTITIES 的主 id 对齐到规范标的（供兜底与交叉核验）。 */
+export const ENTITY_TO_ASSET_SYMBOL: Readonly<Record<string, { symbol: string; kind: "crypto" | "us_stock" }>> = {
+  bitcoin: { symbol: "BTC", kind: "crypto" },
+  ethereum: { symbol: "ETH", kind: "crypto" },
+  solana: { symbol: "SOL", kind: "crypto" },
+  sui: { symbol: "SUI", kind: "crypto" },
+  aptos: { symbol: "APT", kind: "crypto" },
+  ton: { symbol: "TON", kind: "crypto" },
+  uniswap: { symbol: "UNI", kind: "crypto" },
+  aave: { symbol: "AAVE", kind: "crypto" },
+  makerdao: { symbol: "SKY", kind: "crypto" },
+  lido: { symbol: "LDO", kind: "crypto" },
+  curve: { symbol: "CRV", kind: "crypto" },
+  hyperliquid: { symbol: "HYPE", kind: "crypto" },
+  ethena: { symbol: "ENA", kind: "crypto" },
+  pendle: { symbol: "PENDLE", kind: "crypto" },
+  chainlink: { symbol: "LINK", kind: "crypto" },
+  arbitrum: { symbol: "ARB", kind: "crypto" },
+  optimism: { symbol: "OP", kind: "crypto" },
+  starknet: { symbol: "STRK", kind: "crypto" },
+  zksync: { symbol: "ZK", kind: "crypto" },
+  polygon: { symbol: "POL", kind: "crypto" },
+  celestia: { symbol: "TIA", kind: "crypto" },
+  eigenlayer: { symbol: "EIGEN", kind: "crypto" },
+  binance: { symbol: "BNB", kind: "crypto" },
+  coinbase: { symbol: "COIN", kind: "us_stock" },
+  okx: { symbol: "OKB", kind: "crypto" },
+  tether: { symbol: "USDT", kind: "crypto" },
+  circle: { symbol: "CRCL", kind: "us_stock" },
+};

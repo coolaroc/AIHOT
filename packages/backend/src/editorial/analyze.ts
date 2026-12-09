@@ -20,7 +20,7 @@ import { sql } from "../db.ts";
 import { chatJson, MODELS, type ContentPart } from "../providers/llm.ts";
 import { completeReceipt, failedReceiptId, failureKind } from "../providers/receipts.ts";
 import { collapseWhitespace } from "../lib/text.ts";
-import { modelFor, modelRoute, modelSupportsVision } from "./models.ts";
+import { modelRoute, modelSupportsVision } from "./models.ts";
 import { buildMaterial, firstImagePart, loadAnalyzeInput, type AnalyzeInputArticle } from "./input.ts";
 import { pageFetchable } from "../content/extract.ts";
 import { shutdownSignal } from "../jobs/queue.ts";
@@ -30,6 +30,7 @@ import {
   type IdentityGuard,
 } from "./writing.ts";
 import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
+import { MarketAssetSchema, MarketCatalystSchema, normalizeMarketAssets, normalizeMarketCatalyst } from "./assets.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { isOfficialEditorialSource } from "../publication/rules.ts";
@@ -138,6 +139,8 @@ export const StructureSchema = z.object({
   tags: z.array(z.string()).max(12).catch([]),
   subjects: z.array(z.string()).max(6).catch([]),
   fact: FactSchema,
+  assets: z.array(MarketAssetSchema.nullable().catch(null)).max(8).catch([]),
+  catalyst: MarketCatalystSchema.nullable().catch(null),
 });
 
 const UnderstandSchema = z.object({
@@ -185,10 +188,18 @@ export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: Ana
       return quote ? [{ text: c.text ?? quote, quote }] : [];
     }).slice(0, 4),
   };
+  const subjects = [...new Set(data.subjects.map((s) => s.trim().toLowerCase()).filter((s) => s in ENTITIES))];
+  const assetEvidence = [a.title, ...originals].filter(Boolean).join("\n");
+  const assets = normalizeMarketAssets(
+    data.assets.filter((x): x is NonNullable<typeof x> => x !== null),
+    assetEvidence,
+    subjects,
+  );
+  const catalyst = normalizeMarketCatalyst(data.catalyst);
   return {
     category: data.category, tags: normalizeTags(data.tags),
-    subjects: [...new Set(data.subjects.map((s) => s.trim().toLowerCase()).filter((s) => s in ENTITIES))],
-    scope, fact,
+    subjects,
+    scope, fact, assets, catalyst,
   };
 }
 
@@ -233,10 +244,10 @@ const subjectOf = (a: AnalyzeInputArticle) => `article:${a.id}@${a.revision}`;
 const tagged = (attemptTag: string | undefined, step: string) => [attemptTag, step].filter(Boolean).join(":") || undefined;
 
 async function runPrefilter(a: AnalyzeInputArticle, opts: StepOpts): Promise<NonNullable<AnalysisRun["prefilter"]>> {
-  const model = await modelFor("prefilter");
+  const route = await modelRoute("prefilter");
   checkAnalysisRunning();
   const res = await chatJson({
-    model,
+    ...route,
     purpose: "prefilter_article",
     subject: subjectOf(a),
     promptVersion: PROMPT_VERSIONS.prefilter,
@@ -275,26 +286,32 @@ async function runScores(
   opts: StepOpts,
   onReceipt?: ReceiptObserver,
 ): Promise<NonNullable<AnalysisRun["scores"]>> {
-  const model = opts.scoreModel ?? (await modelFor("score"));
+  const route = opts.scoreModel ? { model: opts.scoreModel } : await modelRoute("score");
+  const model = route.model;
   const call = scoreCall(model);
   const input = buildScoreInput(a);
   const values: number[] = [];
   const receiptIds: number[] = [];
   let reused = true;
+  let usedModel = model;
   // One after the other: the second call reuses the provider's cached prompt.
   for (let i = 0; i < SCORE_CALLS; i++) {
     checkAnalysisRunning();
     try {
       const res = await chatJson({
-        model, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
+        ...route, purpose: "score_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.score, system: SCORE_SYSTEM, user: input,
         schema: ScoreSchema, temperature: call.temperature, maxTokens: call.maxTokens, timeoutMs: call.timeoutMs,
         // Each call is its own paid request; an explicit re-evaluation gets new ones.
         attemptTag: tagged(opts.attemptTag, `score-${i + 1}`),
       });
       onReceipt?.(res.receiptId);
+      usedModel = res.model;
       values.push(res.data.attentionScore);
       receiptIds.push(res.receiptId);
       reused &&= res.reused;
+      // Early-stop clearly low-scoring items after the first call so we skip a redundant second score.
+      // Explicit model evaluations (opts.scoreModel) still run both calls for full threshold sweeps.
+      if (i === 0 && !opts.scoreModel && res.data.attentionScore < earlyStopCutoff(threshold)) break;
     } catch (error) {
       const receiptId = failedReceiptId(error);
       if (receiptId !== null) onReceipt?.(receiptId);
@@ -303,7 +320,7 @@ async function runScores(
       throw error;
     }
   }
-  return { model, threshold, values, receiptIds, reused };
+  return { model: usedModel, threshold, values, receiptIds, reused };
 }
 
 /** The production score step; its threshold stays case-specific even when an evaluator shares model output. */
@@ -317,10 +334,10 @@ export async function runSelectionScores(
 }
 
 export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<NonNullable<AnalysisRun["structure"]>> {
-  const model = await modelFor("structure");
+  const route = await modelRoute("structure");
   checkAnalysisRunning();
   const res = await chatJson({
-    model,
+    ...route,
     purpose: "structure_article",
     subject: subjectOf(a),
     promptVersion: PROMPT_VERSIONS.structure,
@@ -328,7 +345,7 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
     user: buildMaterial(a),
     schema: StructureSchema,
     temperature: 0.2,
-    maxTokens: 1200,
+    maxTokens: 1400,
     attemptTag: tagged(opts.attemptTag, "structure"),
   });
   return { ...normalizeStructure(res.data, a), model: res.model, receiptId: res.receiptId, reused: res.reused };
@@ -336,18 +353,18 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
 
 /** Content understanding grounded in the original; null on a content-filter refusal. */
 export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun["writing"]> {
-  const model = await modelFor("understand");
+  const route = await modelRoute("understand");
   const text = understandUser(a);
   const call = (image: ContentPart | null) => {
     checkAnalysisRunning();
     return chatJson({
-      model, purpose: "understand_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.understand, system: UNDERSTAND_SYSTEM,
+      ...route, purpose: "understand_article", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.understand, system: UNDERSTAND_SYSTEM,
       user: image ? [{ type: "text", text }, image] : text, schema: UnderstandSchema, temperature: 0.2, maxTokens: 16_384,
       timeoutMs: 180_000, attemptTag: tagged(opts.attemptTag, "understand"),
     });
   };
   // Image input is opt-in: an unspecified capability must not become a paid provider probe.
-  const image = modelSupportsVision(model) ? await firstImagePart(a) : null;
+  const image = modelSupportsVision(route.model) ? await firstImagePart(a) : null;
   let res: Awaited<ReturnType<typeof call>>;
   try {
     res = await call(image);
@@ -390,7 +407,7 @@ async function mendWording(a: AnalyzeInputArticle, w: NonNullable<AnalysisRun["w
   let res;
   try {
     res = await chatJson({
-      model: await modelFor("wording"), purpose: "mend_wording", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.wording, system: MEND_SYSTEM,
+      ...await modelRoute("wording"), purpose: "mend_wording", subject: subjectOf(a), promptVersion: PROMPT_VERSIONS.wording, system: MEND_SYSTEM,
       user: [
         `来源：${t.sourceName ?? "（未注明）"}`, `原题：${t.title}`,
         `中文稿：\n${JSON.stringify({ titleZh: w.titleZh, summaryZh: w.summaryZh, reasonZh: w.reasonZh })}`,
@@ -457,24 +474,29 @@ export function awaitsMaterial(a: AnalyzeInputArticle): boolean {
   return missingEvidence(a) && !originalPostCopy(a.xPost, a.url);
 }
 
-/** The two scores' sum; null when the scoring was refused or is incomplete. */
-function scoreSum(scores: AnalysisRun["scores"]): number | null {
-  return scores && !scores.refused && scores.values.length === SCORE_CALLS ? scores.values.reduce((total, v) => total + v, 0) : null;
+/** First-score cutoff below which a second score call cannot realistically reach selection or understandFloor. */
+export function earlyStopCutoff(threshold: number): number {
+  return Math.min(threshold - 15, UNDERSTAND_FLOOR - 13);
 }
 
-/** The score shown: the two scores' mean, floored (it never decides a half point on its own). */
+/** Sum of completed scores (1 when early-stopped clearly below threshold, else SCORE_CALLS); null when refused or empty. */
+function scoreSum(scores: AnalysisRun["scores"]): number | null {
+  return scores && !scores.refused && scores.values.length > 0 ? scores.values.reduce((total, v) => total + v, 0) : null;
+}
+
+/** The score shown: mean of completed scores, floored (it never decides a half point on its own). */
 export function shownScore(scores: AnalysisRun["scores"]): number | null {
   const sum = scoreSum(scores);
-  return sum === null ? null : Math.floor(sum / SCORE_CALLS);
+  return sum === null ? null : Math.floor(sum / scores!.values.length);
 }
 
 /**
  * The selection rule on the scores: they add up to twice the source's threshold (or `threshold`,
- * when an evaluation sweeps it). The item must also pass relevance (normalizeAnalysis).
+ * when an evaluation sweeps it). Early-stopped single scores never select.
  */
 export function scoresSelect(scores: AnalysisRun["scores"], threshold = scores?.threshold ?? null): boolean {
   const sum = scoreSum(scores);
-  return sum !== null && threshold !== null && sum >= threshold * SCORE_CALLS;
+  return sum !== null && scores!.values.length === SCORE_CALLS && threshold !== null && sum >= threshold * SCORE_CALLS;
 }
 
 /** Runs the steps on the material as it is (or reuses their receipts) without writing business results. */
@@ -492,7 +514,7 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): 
     const sum = scoreSum(scores);
     // Trusted official editorial sources still enter 精选 directly, so generate real AI copy and reason via understand regardless of score.
     const officialEditorial = isOfficialEditorialSource({ id: a.source.id ?? "", participation_mode: a.source.participationMode ?? "" });
-    const near = officialEditorial || scoresSelect(scores) || (sum !== null && sum > UNDERSTAND_FLOOR * SCORE_CALLS);
+    const near = officialEditorial || scoresSelect(scores) || (sum !== null && scores!.values.length === SCORE_CALLS && sum > UNDERSTAND_FLOOR * SCORE_CALLS);
     const s = await structure;
     if ("error" in s) throw s.error;
     // Writing checks the material itself and is never handed the structure's fact: given those
@@ -541,6 +563,8 @@ export function normalizeAnalysis(run: AnalysisRun) {
     reasonZh: run.writing?.reasonZh ?? null,
     scope: run.structure?.scope ?? "unknown",
     fact: run.structure?.fact ?? null,
+    assets: run.structure?.assets ?? [],
+    catalyst: run.structure?.catalyst ?? null,
   };
 }
 
@@ -575,7 +599,7 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold, ...(out.scoreRefused ? { scoreRefused: true } : {}),
     ...(w ? { writer: w.kind, writerModel: w.model, itemType: w.itemType ?? null, authorRole: w.authorRole ?? null } : {}),
     ...(w?.identityGuard?.outcome === "fallback" ? { identityGuard: w.identityGuard } : {}),
-    scope: out.scope, fact: out.fact,
+    scope: out.scope, fact: out.fact, assets: out.assets, catalyst: out.catalyst,
   };
   const committed = await sql.begin(async (tx) => {
     const [current] = await tx<{ revision: number }[]>`SELECT revision FROM articles WHERE id = ${articleId} FOR UPDATE`;

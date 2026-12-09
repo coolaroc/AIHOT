@@ -6,7 +6,7 @@
       "name": "非小号头条",
       "kind": "json_list",
       "config": {
-        "url": "https://feixiaohao.ai/fxs/api/content/articles?view=latest&limit=50",
+        "url": "https://feixiaohao.io/fxs/api/content/articles?view=latest&limit=50",
         "itemsPath": "items",
         "titlePaths": [
           "title"
@@ -14,7 +14,7 @@
         "summaryPaths": [
           "summary"
         ],
-        "urlTemplate": "https://feixiaohao.ai/news/articles/{id}",
+        "urlTemplate": "https://feixiaohao.io/news/articles/{id}",
         "publishedAtPath": "published_at",
         "externalIdPath": "id",
         "authorPaths": [
@@ -40,7 +40,7 @@
       "name": "非小号官方快讯",
       "kind": "json_list",
       "config": {
-        "url": "https://feixiaohao.ai/fxs/api/flash?view=latest&limit=50&source=manual",
+        "url": "https://feixiaohao.io/fxs/api/flash?view=latest&limit=50&source=manual",
         "itemsPath": "items",
         "titlePaths": [
           "title"
@@ -48,7 +48,7 @@
         "summaryPaths": [
           "summary"
         ],
-        "urlTemplate": "https://feixiaohao.ai/news/flashes/{id}",
+        "urlTemplate": "https://feixiaohao.io/news/flashes/{id}",
         "publishedAtPath": "published_at",
         "externalIdPath": "id",
         "authorPaths": [
@@ -96,7 +96,7 @@
       "tier": "T1",
       "owner_entity_id": "uniswap",
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DeFi"
@@ -129,7 +129,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "链上监控",
@@ -167,7 +167,7 @@
       "tier": "T1",
       "owner_entity_id": "chainlink",
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "预言机",
@@ -203,7 +203,7 @@
       "tier": "T1",
       "owner_entity_id": "ethereum",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "以太坊",
@@ -239,7 +239,7 @@
       "tier": "T1",
       "owner_entity_id": "optimism",
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Layer2"
@@ -270,7 +270,7 @@
       "tier": "T1",
       "owner_entity_id": "paradigm",
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "投研",
         "密码学"
@@ -292,7 +292,7 @@
       "tier": "T1",
       "owner_entity_id": "a16z-crypto",
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "机构",
         "投研"
@@ -314,7 +314,7 @@
       "tier": "T1",
       "owner_entity_id": "aave",
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DeFi",
@@ -337,7 +337,7 @@
       "tier": "T1",
       "owner_entity_id": "arbitrum",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Layer2"
@@ -359,7 +359,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "大佬观点",
         "宏观"
@@ -381,7 +381,7 @@
       "tier": "T1",
       "owner_entity_id": "coinbase",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Layer2"
@@ -403,7 +403,7 @@
       "tier": "T1",
       "owner_entity_id": "bitcoin",
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "一手",
         "Bitcoin",
@@ -426,7 +426,7 @@
       "tier": "T1",
       "owner_entity_id": "bitcoin",
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Bitcoin",
@@ -449,7 +449,7 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 45,
+      "interval_minutes": 30,
       "tags": [
         "媒体",
         "中文"
@@ -494,7 +494,7 @@
       "tier": "T1",
       "owner_entity_id": "celestia",
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "模块化区块链"
@@ -516,7 +516,7 @@
       "tier": "T1_5",
       "owner_entity_id": "certik",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "审计"
@@ -538,7 +538,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "链上取证",
@@ -561,7 +561,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "媒体",
         "精选",
@@ -625,10 +625,10 @@
         },
         "feedUrl": "https://cryptobriefing.com/feed/"
       },
-      "tier": "T2",
+      "tier": "EXCLUDE_MP",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 45,
+      "interval_minutes": 30,
       "tags": [
         "媒体",
         "英文"
@@ -672,7 +672,7 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 45,
+      "interval_minutes": 30,
       "tags": [
         "媒体",
         "DeFi",
@@ -695,7 +695,7 @@
       "tier": "T1",
       "owner_entity_id": "eigenlayer",
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Restaking"
@@ -717,7 +717,7 @@
       "tier": "T1",
       "owner_entity_id": "ethereum",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "以太坊"
@@ -739,7 +739,7 @@
       "tier": "T1",
       "owner_entity_id": "ethereum",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "一手",
         "以太坊",
@@ -762,7 +762,7 @@
       "tier": "T1",
       "owner_entity_id": "flashbots",
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "一手",
         "MEV",
@@ -785,7 +785,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "链上数据",
         "研报/研究"
@@ -807,7 +807,7 @@
       "tier": "T1",
       "owner_entity_id": "lido",
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DeFi",
@@ -830,7 +830,7 @@
       "tier": "T1_5",
       "owner_entity_id": "bitcoin",
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "Bitcoin",
@@ -853,7 +853,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "投研",
         "VC",
@@ -896,7 +896,7 @@
         },
         "feedUrl": "https://rss.odaily.news/rss/newsflash"
       },
-      "tier": "T2",
+      "tier": "EXCLUDE_MP",
       "owner_entity_id": null,
       "participation_mode": "editorial",
       "interval_minutes": 30,
@@ -922,7 +922,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "智能合约",
@@ -942,7 +942,7 @@
         },
         "feedUrl": "https://www.panewslab.com/rss.xml?lang=zh"
       },
-      "tier": "T2",
+      "tier": "EXCLUDE_MP",
       "owner_entity_id": null,
       "participation_mode": "editorial",
       "interval_minutes": 30,
@@ -967,7 +967,7 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 30,
       "tags": [
         "媒体",
         "调查",
@@ -990,7 +990,7 @@
       "tier": "T1_5",
       "owner_entity_id": "slowmist",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "预警"
@@ -1012,7 +1012,7 @@
       "tier": "T1",
       "owner_entity_id": "sui",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Sui/Move"
@@ -1055,8 +1055,8 @@
       },
       "tier": "T2",
       "owner_entity_id": null,
-      "participation_mode": "editorial",
-      "interval_minutes": 45,
+      "participation_mode": "hot_signal",
+      "interval_minutes": 30,
       "tags": [
         "媒体",
         "DeFi",
@@ -1079,7 +1079,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "审计",
@@ -1102,7 +1102,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "链上取证",
@@ -1125,7 +1125,7 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 45,
+      "interval_minutes": 30,
       "tags": [
         "媒体",
         "深度",
@@ -1148,7 +1148,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 240,
+      "interval_minutes": 15,
       "tags": [
         "投研",
         "VC"
@@ -1170,7 +1170,7 @@
       "tier": "T1",
       "owner_entity_id": "vitalik",
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "一手",
         "思考"
@@ -1192,7 +1192,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "媒体",
         "深度",
@@ -1215,7 +1215,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 180,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "审计",
@@ -1239,7 +1239,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "创始人",
         "DeFi",
@@ -1263,7 +1263,7 @@
       "tier": "T1",
       "owner_entity_id": "aave",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DeFi",
@@ -1287,7 +1287,7 @@
       "tier": "T1",
       "owner_entity_id": "aptos",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Sui/Move"
@@ -1310,7 +1310,7 @@
       "tier": "T1",
       "owner_entity_id": "arbitrum",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Layer2"
@@ -1333,7 +1333,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 45,
+      "interval_minutes": 15,
       "tags": [
         "链上数据",
         "巨鲸动向"
@@ -1356,7 +1356,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DePIN",
@@ -1380,7 +1380,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "公链"
@@ -1403,7 +1403,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "ETF",
         "政策/监管",
@@ -1427,7 +1427,7 @@
       "tier": "T1",
       "owner_entity_id": "coinbase",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Layer2"
@@ -1450,7 +1450,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "公链"
@@ -1473,7 +1473,7 @@
       "tier": "T1",
       "owner_entity_id": "binance",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "交易所"
@@ -1496,7 +1496,7 @@
       "tier": "T1",
       "owner_entity_id": "binance",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "投研",
         "研报"
@@ -1519,7 +1519,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "AI+Crypto"
@@ -1566,7 +1566,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "预警"
@@ -1589,7 +1589,7 @@
       "tier": "T1",
       "owner_entity_id": "bitcoin",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Bitcoin",
@@ -1613,7 +1613,7 @@
       "tier": "T1_5",
       "owner_entity_id": "coinbase",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "创始人",
         "政策/监管",
@@ -1637,7 +1637,7 @@
       "tier": "T1",
       "owner_entity_id": "chainlink",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "预言机",
@@ -1661,7 +1661,7 @@
       "tier": "T1",
       "owner_entity_id": "circle",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "稳定币"
@@ -1684,7 +1684,7 @@
       "tier": "T1",
       "owner_entity_id": "coinbase",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "交易所"
@@ -1707,7 +1707,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "政策/监管",
         "智库"
@@ -1753,7 +1753,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "跨链"
@@ -1776,7 +1776,7 @@
       "tier": "T1",
       "owner_entity_id": "curve",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DeFi",
@@ -1800,7 +1800,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "预警"
@@ -1823,7 +1823,7 @@
       "tier": "T1_5",
       "owner_entity_id": "binance",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "大佬观点",
         "币安"
@@ -1846,7 +1846,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 30,
+      "interval_minutes": 15,
       "tags": [
         "数据",
         "DeFi"
@@ -1869,7 +1869,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "投研",
         "深度"
@@ -1892,7 +1892,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "链上数据",
         "分析"
@@ -1915,7 +1915,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "政策/监管",
         "SEC"
@@ -1938,7 +1938,7 @@
       "tier": "T1",
       "owner_entity_id": "ethereum",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "以太坊"
@@ -1961,7 +1961,7 @@
       "tier": "T1_5",
       "owner_entity_id": "slowmist",
       "participation_mode": "editorial",
-      "interval_minutes": 30,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "分析"
@@ -1984,7 +1984,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DePIN"
@@ -2031,7 +2031,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "链上数据",
         "研报"
@@ -2054,7 +2054,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "投研",
         "VC",
@@ -2078,7 +2078,7 @@
       "tier": "T1_5",
       "owner_entity_id": "flashbots",
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "大佬观点",
         "MEV",
@@ -2102,7 +2102,7 @@
       "tier": "T1_5",
       "owner_entity_id": "uniswap",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "创始人",
         "DeFi"
@@ -2125,7 +2125,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DePIN"
@@ -2148,7 +2148,7 @@
       "tier": "T1",
       "owner_entity_id": "hyperliquid",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "链上衍生品",
@@ -2172,7 +2172,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "漏洞赏金"
@@ -2195,7 +2195,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DePIN",
@@ -2219,7 +2219,7 @@
       "tier": "T1_5",
       "owner_entity_id": "coinbase",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "创始人",
         "Layer2"
@@ -2242,7 +2242,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Solana",
@@ -2266,7 +2266,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "交易所",
@@ -2290,7 +2290,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "安全",
@@ -2314,7 +2314,7 @@
       "tier": "T1",
       "owner_entity_id": "lido",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DeFi",
@@ -2338,7 +2338,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 30,
+      "interval_minutes": 15,
       "tags": [
         "链上数据",
         "聪明钱"
@@ -2361,7 +2361,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "投研",
         "研报"
@@ -2384,7 +2384,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "钱包/账户抽象"
@@ -2407,7 +2407,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "并行EVM"
@@ -2430,7 +2430,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "链上数据",
         "投研"
@@ -2453,7 +2453,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "AI+Crypto"
@@ -2500,7 +2500,7 @@
       "tier": "T1",
       "owner_entity_id": "okx",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "交易所"
@@ -2523,7 +2523,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "RWA",
@@ -2547,7 +2547,7 @@
       "tier": "T1",
       "owner_entity_id": "optimism",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Layer2"
@@ -2593,7 +2593,7 @@
       "tier": "T1_5",
       "owner_entity_id": "tether",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "稳定币",
         "创始人"
@@ -2616,7 +2616,7 @@
       "tier": "T1",
       "owner_entity_id": "paradigm",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "投研",
         "密码学"
@@ -2639,7 +2639,7 @@
       "tier": "T1_5",
       "owner_entity_id": "peckshield",
       "participation_mode": "editorial",
-      "interval_minutes": 30,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "预警"
@@ -2662,7 +2662,7 @@
       "tier": "T1",
       "owner_entity_id": "pendle",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DeFi"
@@ -2685,7 +2685,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "钱包/账户抽象",
@@ -2709,7 +2709,7 @@
       "tier": "T1",
       "owner_entity_id": "polygon",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Layer2",
@@ -2732,8 +2732,8 @@
       },
       "tier": "T1",
       "owner_entity_id": "polymarket",
-      "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "participation_mode": "hot_signal",
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "预测市场"
@@ -2756,7 +2756,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DePIN",
@@ -2780,7 +2780,7 @@
       "tier": "T2",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 30,
       "tags": [
         "DeFi",
         "投研"
@@ -2803,7 +2803,7 @@
       "tier": "T1_5",
       "owner_entity_id": "bitcoin",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "Bitcoin",
         "机构",
@@ -2827,7 +2827,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "钓鱼预警"
@@ -2850,7 +2850,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "ZK/零知识证明",
@@ -2874,7 +2874,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "RWA",
@@ -2898,7 +2898,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "ETF",
         "政策/监管"
@@ -2921,7 +2921,7 @@
       "tier": "T1",
       "owner_entity_id": "makerdao",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "稳定币",
@@ -2945,7 +2945,7 @@
       "tier": "T1_5",
       "owner_entity_id": "slowmist",
       "participation_mode": "editorial",
-      "interval_minutes": 30,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "预警"
@@ -2968,7 +2968,7 @@
       "tier": "T1",
       "owner_entity_id": "solana",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Solana"
@@ -2991,7 +2991,7 @@
       "tier": "T1",
       "owner_entity_id": "solana",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Solana"
@@ -3014,7 +3014,7 @@
       "tier": "T1_5",
       "owner_entity_id": "eigenlayer",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "创始人",
         "Restaking"
@@ -3037,7 +3037,7 @@
       "tier": "T1_5",
       "owner_entity_id": "aave",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "创始人",
         "DeFi"
@@ -3060,7 +3060,7 @@
       "tier": "T1",
       "owner_entity_id": "starknet",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "ZK/零知识证明",
@@ -3084,7 +3084,7 @@
       "tier": "T1",
       "owner_entity_id": "sui",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "Sui/Move"
@@ -3131,7 +3131,7 @@
       "tier": "T1",
       "owner_entity_id": "ton",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "TON"
@@ -3154,7 +3154,7 @@
       "tier": "T1",
       "owner_entity_id": "uniswap",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "DeFi"
@@ -3177,7 +3177,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 120,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "AI+Crypto"
@@ -3200,7 +3200,7 @@
       "tier": "T1",
       "owner_entity_id": "vitalik",
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "一手",
         "以太坊",
@@ -3224,7 +3224,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 30,
+      "interval_minutes": 15,
       "tags": [
         "媒体",
         "独家",
@@ -3248,7 +3248,7 @@
       "tier": "T1_5",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 60,
+      "interval_minutes": 15,
       "tags": [
         "安全",
         "链上调查"
@@ -3271,7 +3271,7 @@
       "tier": "T1",
       "owner_entity_id": "zksync",
       "participation_mode": "editorial",
-      "interval_minutes": 90,
+      "interval_minutes": 15,
       "tags": [
         "官方",
         "ZK/零知识证明",

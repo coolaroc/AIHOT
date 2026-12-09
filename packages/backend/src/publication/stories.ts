@@ -15,6 +15,8 @@ import { storyTexts } from "./story-text.ts";
 import { topicsOfStory } from "./topics.ts";
 import { mentionsIn } from "./mentions.ts";
 import { itemUrl, storyUrl, v1StoryApiUrl } from "./links.ts";
+import { sourceView, xAuthorView, type ItemRow } from "./items.ts";
+import { sourceOwnsPost } from "../sources/account.ts";
 
 export type StoryLookup = { kind: "found"; storyId: number; publicId: string } | { kind: "merged"; target: string } | { kind: "not_found" };
 
@@ -49,6 +51,10 @@ export async function resolveStory(publicId: string): Promise<StoryLookup> {
 }
 
 interface ReportRow extends RepresentativeIdentity {
+  channel: "news" | "x";
+  source_icon_url: string | null;
+  x_post: ItemRow["x_post"];
+  author_avatar_url: string | null;
   role: string;
   body_mode: "full" | "summary";
   score: number | null;
@@ -75,10 +81,12 @@ async function storyReports(storyId: number, now: Date): Promise<ReportRow[]> {
   return sql<ReportRow[]>`
     SELECT DISTINCT ON (p.article_id) p.article_id AS id, p.title, p.summary, p.url, p.selected,
       coalesce(p.published_at, p.discovered_at) AS at, s.id AS source_id, s.name AS source_name,
-      (s.tier = 'T1') AS first_party, f.id AS fact_id,
+      (s.tier = 'T1') AS first_party, f.id AS fact_id, p.channel, s.icon_url AS source_icon_url,
+      jsonb_build_object('authorName', a.x_post->>'authorName', 'handle', a.x_post->>'handle', 'avatarUrl', a.x_post->>'avatarUrl') AS x_post,
+      CASE WHEN s.kind = 'x_search' AND ${sourceOwnsPost(sql`s.config`, sql`a.x_post->>'handle'`)} THEN s.icon_url END AS author_avatar_url,
       CASE WHEN ${compositeCondition()} THEN 'mention' ELSE fa.role END AS role, p.body_mode, p.score, p.timeline_at, ${REPRESENTATIVE_COLUMNS}
     FROM facts f JOIN fact_articles fa ON fa.fact_id = f.id JOIN publications p ON p.article_id = fa.article_id
-    JOIN sources s ON s.id = p.source_id
+    JOIN sources s ON s.id = p.source_id JOIN articles a ON a.id = p.article_id
     WHERE f.story_id = ${storyId} AND ${storyReportCondition(now)}
     ORDER BY p.article_id, (fa.role = 'primary') DESC, (fa.role <> 'mention') DESC, f.id`;
 }
@@ -88,7 +96,9 @@ function reportView(r: ReportRow): StoryReportView {
     id: r.id,
     title: r.title,
     summary: r.summary,
-    source: { name: publicSourceName(r.source_name), firstParty: r.first_party },
+    source: { ...sourceView(r.source_name, r.source_icon_url), firstParty: r.first_party },
+    channel: r.channel,
+    x: xAuthorView(r),
     publishedAt: r.at.toISOString(),
     selected: r.selected,
   };

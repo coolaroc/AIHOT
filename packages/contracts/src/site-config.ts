@@ -9,6 +9,8 @@ export interface ModelPreset {
   /** Output tokens added to every call's own limit for a reasoning model, which reasons before it answers. */
   reasoningTokens?: number;
   jsonMode: boolean;
+  /** Providers that ignore system messages need instructions prepended to the user content. */
+  systemInUser?: boolean;
   vision?: boolean;
   /** Capability → primary model for which this preset is an evaluated backup. */
   fallbackFor?: Record<string, string>;

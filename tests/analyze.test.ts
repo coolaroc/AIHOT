@@ -27,7 +27,7 @@ const CLASSED_SOURCE = `test-analyze-classed-${T}`;
 
 interface Req { step: AnalysisStep; marker: string; user: string }
 const requests: Req[] = [];
-const MARKERS = ["CLEAR", "RESCUE", "LOW", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "TRUSTED_UNDER"];
+const MARKERS = ["CLEAR", "RESCUE", "LOW", "EARLY_STOP", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "TRUSTED_UNDER"];
 // The scores sit a few points around the pack's T1 threshold and understand floor, so each case means
 // the same after a site recalibrates them: selected when the two add up to 2 × T1, written like a
 // selected item when they add up to more than 2 × FLOOR, translated otherwise.
@@ -37,7 +37,8 @@ const FLOOR = UNDERSTAND_FLOOR;
 // A pack class whose floor lies between the official and the media threshold: it raises the first, not the second.
 const [CLASS, CLASS_FLOOR] = Object.entries(SELECTION.classes).map(([key, c]) => [key, c.threshold] as const).find(([, t]) => t > T1 && t < T2) ?? [undefined, NaN];
 const scoreAnswers: Record<string, number[]> = {
-  CLEAR: [T1 + 3, T1 - 1], RESCUE: [FLOOR + 1, FLOOR], LOW: [FLOOR, FLOOR - 1], THIN: [T1, T1], SENSITIVE: [T1, T1], 推文: [FLOOR, FLOOR],
+  CLEAR: [T1 + 3, T1 - 1], RESCUE: [FLOOR + 1, FLOOR], LOW: [FLOOR, FLOOR - 1], EARLY_STOP: [Math.min(T1 - 15, FLOOR - 13) - 5, T1],
+  THIN: [T1, T1], SENSITIVE: [T1, T1], 推文: [FLOOR, FLOOR],
   BARE: [FLOOR - 2, FLOOR - 4], VAGUE: [T1, T1 + 2], WORDY: [T1, T1], REFUSAL: [T1, T1], RENUMBER: [T1, T1], UNMENDED: [T1, T1],
   ECOSYS: [CLASS_FLOOR, CLASS_FLOOR - 1], TRUSTED_UNDER: [FLOOR, FLOOR - 1],
 };
@@ -192,6 +193,13 @@ test("a near-selected item is written like a selected one; below the floor it is
   assert.deepEqual([low!.output!.selected, low!.output!.titleZh, low!.output!.reasonZh], [false, "翻译标题 LOW", null]);
   assert.deepEqual(calls("LOW").sort(), ["prefilter", "score", "score", "structure", "summarize"]);
   assert.deepEqual((await row(lowId)).tags, ["模型发布", "推理", "Anthropic"], "structure tags");
+});
+
+test("a clearly low first score early-stops after one call while keeping its numeric score", async () => {
+  const earlyId = await article("EARLY_STOP");
+  const early = await analyzeArticle(earlyId);
+  assert.deepEqual([early!.output!.selected, early!.output!.score, early!.output!.titleZh], [false, Math.min(T1 - 15, FLOOR - 13) - 5, "翻译标题 EARLY_STOP"]);
+  assert.deepEqual(calls("EARLY_STOP").sort(), ["prefilter", "score", "structure", "summarize"]);
 });
 
 test("a trusted editorial source runs understand and generates an AI reason even below the floor", async () => {

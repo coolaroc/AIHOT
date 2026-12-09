@@ -1,5 +1,27 @@
 # 部署
 
+## 本站采集频率
+
+2026-11-17 起，本站模块固定为：非小号头条和官方快讯每 5 分钟，其他 T1、T1_5 信源每 15 分钟，其余信源每 30 分钟。每日 04:20 调频保持此规则，X 合并搜索按频率分组。此调整只改采集节奏，不改变入选门槛。
+
+已有部署更新代码后，先在应用目录执行 `node --env-file=.env modules/main-site/scripts/apply-source-intervals.ts`，将已有启用信源的间隔和过晚的下次抓取时间更新，再重启 API 和 worker；Docker 部署先构建新镜像，执行 `docker compose run --rm --no-deps worker node modules/main-site/scripts/apply-source-intervals.ts`，再用 `docker compose up -d --no-deps --force-recreate api worker` 创建新容器。单纯执行 seed 不覆盖已有信源。脚本只调整数据库，不发采集或模型请求，不删除内容，也不打开安全阀。
+
+回退时移除本站模块的 `sourceInterval`，运行同一脚本恢复引擎按产出调频，再重启 API 和 worker。付费服务仍按现有预算熔断。
+
+## 本站模型路由
+
+2026-11-15 实测 AIHub 此模型忽略独立的 system 消息，真实预筛返回摘要而非 JSON。本站设置 `LLM_SYSTEM_IN_USER=true`，思考预设设置 `systemInUser: true`，将原指令前置到 user 内容；图片内容仍保留为多模态部分。官方预设保持标准 system 消息。此兼容方式改变时回执身份也改变，避免复用旧格式的结果。
+
+本站 `.env.example` 使用 `https://aihub.top/v1` 的 `deepseek-v4.1-flash` 作为主模型，评分、事件归组及归组复核通过 `aihub-flash-think` 开启思考，其余步骤关闭思考。日报仍按规则编排。`DEEPSEEK_BASE_URL` 和 `DEEPSEEK_API_KEY` 单独配置官方 DeepSeek，兜底使用官方模型名 `deepseek-flash`，思考步骤兜底时也开启思考。凭据只保存在本机 `.env`，不要提交。
+
+所有模型步骤都接入现有的回执、预算与熔断机制：暂时限流、服务故障、连接失败或请求超时才切换官方；密钥错误、余额不足、输入错误、输出不合格式和本地预算耗尽不会触发兜底。中转站预算归 `llm`，官方归 `deepseek`；超时请求可能仍被主服务计费，原回执保留以便核账。显式指定评分模型的评测不自动换供应商，避免混入其他模型的结果。
+
+2026-11-17 排查线上停更时，AIHub 的模型列表已改为 `deepseek-v4.1-flash`，旧名从北京时间 11 月 16 日 14:30 起返回 `404 model_not_found`。本站同步更新 `LLM_MODEL` 和 `aihub-flash-think` 预设中的模型名，非思考、思考及官方小请求均验证通过。此类 404 当前归为明确拒绝，不触发官方兜底；官方接口本身可用。升级时修改 `.env` 的 `LLM_MODEL`，并重新构建、创建 API 和 worker 容器，单纯重启不会加载新的环境变量或镜像。
+
+2026-11-23 成本优化：实测 AIHub `deepseek-v4.1-flash` 忽略所有关闭思考参数，非思考步骤输出膨胀 5–12 倍并触发 30 秒超时双重计费。所有非思考步骤（`PREFILTER_MODEL`、`UNDERSTAND_MODEL`、`SUMMARIZE_MODEL`、`WORDING_MODEL`、`STRUCTURE_MODEL`、`DIGEST_MODEL`、`REPORT_MODEL`、`TRANSLATE_MODEL`、`FEEDBACK_MODEL`）改为直连官方 `deepseek-flash`；思考预设 `aihub-flash-think` / `deepseek-flash-think` 的 `reasoning_effort` 降为 `medium`；事件归组批处理超时放宽至 90 秒（复核 60 秒）；`understandFloor` 调高至 58；精选评分增加首评明显低分早停（`< min(threshold - 15, understandFloor - 13)` 时跳过第二次评分）。
+
+更新后需重启 API 和 worker 以读取环境变量。开发时保持 `MODEL_CALLS_ENABLED=false`。本配置只验证路由及故障切换行为，评分、归组质量仍需按本站人工标注样本评测。
+
 ## 用 Docker（推荐）
 
 需要一台装了 Docker（带 Compose）的机器。云服务器建议至少 2 核、4 GB 内存，构建镜像时要用到。
@@ -61,6 +83,8 @@ MCP 默认接受 `SITE_URL` 的主机以及 `localhost`、`127.0.0.1`、`[::1]`�
 前面有 Nginx、CDN 这类缓存时，要遵循应用返回的缓存期限（`Cache-Control`）：公开网页、导航数据、API、RSS、条目 Markdown、报告分享图、站点地图，以及接入说明 `/api/v1/agent` 和 `/openapi-v1.json`（五分钟到期后也要重新验证），都不要另加更长的缓存期，不要在到期后离线返回旧内容，也不要在转发旧响应时重新起算它的寿命；不要让代理和 CDN 叠加缓存动态内容。框架不代管自建站的 CDN，也不替它清缓存。
 
 ### 更新
+
+2026-11-20：站点 timeline、pool、条目详情和事件报道统一提供 `source.iconUrl`，图片通过现有签名代理返回绝对地址。X 作者姓名、账号和头像独立于全文授权；`x.contentAvailable=false` 时只提供作者信息，媒体为空、引用为空，正文仍按原授权限制。没有图片的来源返回 `iconUrl: null`。无需迁移或回填，重建并更新 API 和 web 后生效。
 
 本次非小号主站编辑源接入：`industry/sources.json` 已统一为当前 136 个 Web3 信源和两个主站编辑源（共 138 个）。重新运行 seed 只添加缺失 ID，不覆盖后台配置，也不删除已有信源或内容；此前加入过主站源的部署，需在后台对照种子更新 `requireValue`、`bodyPaths`、摘要字段和头条链接。`modules/main-site/server.ts` 仅授权两个明确 ID 保留上游精选决定，T1 与 owner 不授予此权限。没有新增迁移或数据删除。更新代码并重建 API、worker 和 web 后生效；已有内容可用后台重新发布或评估流程复核。AI 站新增历史搜索与单篇内容读取，见 [AI 接入](ai-integration.md)。
 

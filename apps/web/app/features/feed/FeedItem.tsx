@@ -30,7 +30,7 @@ export interface FeedItemProps {
 }
 
 export const FeedItem = memo(function FeedItem({ item, group, filters, read = false, onOpen, showTags = false, at }: FeedItemProps) {
-  const isX = item.channel === "x" && !!item.x;
+  const isX = item.channel === "x" && !!item.x && item.x.contentAvailable !== false;
   const open = () => {
     rememberPreview(item);
     onOpen?.(item.id);

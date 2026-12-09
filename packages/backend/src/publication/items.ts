@@ -1,9 +1,10 @@
 // Public read layer, item level. Every exit (site API, v1, RSS, MCP, sitemap) reads
 // items through these columns and views; which rows are public is decided by scope.ts.
 import { CATEGORY_KEYS, toPublicApiCategory, type CategoryKey, type ChannelKey, type PublicApiCategoryKey } from "@aihot/contracts/taxonomy";
-import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MediaView, type XPostView } from "@aihot/contracts/site";
+import { STORY_INDEX_MIN_REPORTS, type FeedItemSummary, type ItemSummary, type MarketAssetRef, type MarketCatalyst, type MediaView, type SourceRef, type XPostView } from "@aihot/contracts/site";
 import { POLICY } from "@aihot/site";
 import { sql, type Db } from "../db.ts";
+import { normalizeQuerySymbol, parseStoredAssets, parseStoredCatalyst } from "../editorial/assets.ts";
 import { isChineseText } from "../lib/text.ts";
 import { isEmptyOrLinkOnly, withXArticle } from "../content/posts.ts";
 import { proxiedImage, proxiedImageSet } from "../media/imgproxy.ts";
@@ -19,6 +20,8 @@ export interface ItemRow {
   reason: string | null;
   category: string | null;
   tags: string[];
+  assets?: MarketAssetRef[] | string | null;
+  catalyst?: MarketCatalyst | string | null;
   score: number | null;
   selected: boolean;
   channel: "news" | "x";
@@ -33,6 +36,7 @@ export interface ItemRow {
   indexable: boolean;
   fact_id: number | null;
   source_name: string;
+  source_icon_url?: string | null;
   /** Participation mode of the source now (editorial, hot_signal, isolated). */
   source_mode: string;
   x_post: Record<string, any> | null;
@@ -51,9 +55,9 @@ export interface ItemRow {
 
 /** Columns every item listing selects. Internal judgement details never leave this layer. */
 export const ITEM_COLUMNS = sql`
-  p.article_id AS id, p.title, p.original_title, p.summary, p.reason, p.category, p.tags, p.score,
+  p.article_id AS id, p.title, p.original_title, p.summary, p.reason, p.category, p.tags, p.assets, p.catalyst, p.score,
   p.selected, p.seat, p.channel, p.url, p.published_at, p.discovered_at, p.timeline_at, p.visibility,
-  p.body_mode, p.indexable, p.fact_id, s.name AS source_name, s.participation_mode AS source_mode,
+  p.body_mode, p.indexable, p.fact_id, s.name AS source_name, s.icon_url AS source_icon_url, s.participation_mode AS source_mode,
   a.x_post, CASE WHEN p.body_mode = 'full' THEN a.x_article - 'html' END AS x_article, a.author, a.language,
   CASE WHEN s.kind = 'x_search' AND ${sourceOwnsPost(sql`s.config`, sql`a.x_post->>'handle'`)} THEN s.icon_url END AS author_avatar_url,
   st.public_id::text AS story_public_id, st.title AS story_title,
@@ -99,6 +103,16 @@ export function tagCondition(tag: string | null | undefined) {
   return sql`AND p.tags @> ${[tag]}::text[]`;
 }
 
+export function normalizeSymbolFilter(symbol: string | null | undefined): string | null {
+  return normalizeQuerySymbol(symbol);
+}
+
+export function symbolCondition(symbol: string | null | undefined) {
+  const norm = normalizeQuerySymbol(symbol);
+  if (!norm) return sql``;
+  return sql`AND p.assets @> ${sql.json([{ symbol: norm }])}`;
+}
+
 function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "thumb", responsive = false): MediaView | null {
   const url = proxiedImage(m.url, mode);
   if (!url) return null;
@@ -115,6 +129,25 @@ function mediaView(m: Record<string, any>, mode: "card" | "thumb" | "full" = "th
   };
 }
 
+/** Author identity is public metadata even when the post's text and media are not licensed. */
+export function xAuthorView(row: Pick<ItemRow, "channel" | "source_name" | "x_post"> & Pick<Partial<ItemRow>, "author_avatar_url">) {
+  if (row.channel !== "x") return null;
+  const x = row.x_post;
+  const avatar = row.author_avatar_url ?? x?.avatarUrl;
+  const avatarSrcSet = proxiedImageSet(avatar, "avatar", true);
+  return {
+    authorName: String(x?.authorName ?? x?.handle ?? publicSourceName(row.source_name)),
+    handle: String(x?.handle ?? ""),
+    avatarUrl: proxiedImage(avatar, "avatar", true),
+    ...(avatarSrcSet ? { avatarSrcSet } : {}),
+  };
+}
+
+export function sourceView(name: string, icon: string | null | undefined): SourceRef {
+  const iconSrcSet = proxiedImageSet(icon, "avatar", true);
+  return { name: publicSourceName(name), iconUrl: proxiedImage(icon, "avatar", true), ...(iconSrcSet ? { iconSrcSet } : {}) };
+}
+
 export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<ItemRow, "quoted_zh" | "author_avatar_url" | "x_article">>, compact = false, responsive = compact): XPostView | null {
   const x = withXArticle(row.x_post, row.x_article ?? null);
   if (!x) return null;
@@ -128,11 +161,12 @@ export function xView(row: Pick<ItemRow, "x_post" | "zh_text"> & Partial<Pick<It
     .map((raw) => ({ raw, view: mediaView(raw, compact || !responsive ? "thumb" : "full", responsive) }))
     .filter((entry): entry is { raw: Record<string, any>; view: MediaView } => entry.view !== null);
   const avatarUrl = row.author_avatar_url ?? x.avatarUrl;
-  const avatarSrcSet = responsive ? proxiedImageSet(avatarUrl, "avatar") : null;
+  const avatarSrcSet = responsive ? proxiedImageSet(avatarUrl, "avatar", true) : null;
   return {
     authorName: String(x.authorName ?? x.handle ?? ""),
     handle: String(x.handle ?? ""),
-    avatarUrl: proxiedImage(avatarUrl, "avatar"),
+    avatarUrl: proxiedImage(avatarUrl, "avatar", true),
+    contentAvailable: true,
     ...(avatarSrcSet ? { avatarSrcSet } : {}),
     text: String(x.text ?? ""),
     // Stored X translations cover the post alone. Never label that introduction as the whole long article.
@@ -196,13 +230,15 @@ export function toItemSummary(row: ItemRow): ItemSummary {
     originalTitle: row.original_title,
     summary: row.summary,
     reason: row.selected ? row.reason : null,
-    source: { name: publicSourceName(row.source_name) },
+    source: sourceView(row.source_name, row.source_icon_url),
     links: { original: row.url },
     publishedAt: row.published_at?.toISOString() ?? null,
     discoveredAt: row.discovered_at.toISOString(),
     timelineAt: row.timeline_at.toISOString(),
     category: (row.category as CategoryKey | null) ?? null,
     tags: displayTags(row.tags),
+    assets: parseStoredAssets(row.assets),
+    catalyst: parseStoredCatalyst(row.catalyst),
     score: row.score === null ? null : Math.round(Number(row.score)),
     selected: row.selected,
     channel: row.channel,
@@ -214,15 +250,17 @@ export function toItemSummary(row: ItemRow): ItemSummary {
 export function toFeedItemSummary(row: ItemRow): FeedItemSummary {
   const item = toItemSummary(row);
   const x = showsPost(row) ? xView(row, true) : null;
+  const author = xAuthorView(row);
   return {
     id: item.id, title: item.title, summary: item.summary ?? (x?.text || null), reason: item.reason,
     source: item.source, publishedAt: item.publishedAt, timelineAt: item.timelineAt,
-    category: item.category, tags: item.tags, score: item.score, selected: item.selected, channel: item.channel,
+    category: item.category, tags: item.tags, assets: item.assets, catalyst: item.catalyst, score: item.score, selected: item.selected, channel: item.channel,
     x: x ? {
       authorName: x.authorName, handle: x.handle, avatarUrl: x.avatarUrl,
+      contentAvailable: true,
       ...(x.avatarSrcSet ? { avatarSrcSet: x.avatarSrcSet } : {}), media: x.media, article: x.article,
       quoted: x.quoted ? { authorName: x.quoted.authorName, handle: x.quoted.handle, text: x.quoted.text, translation: x.quoted.translation } : null,
-    } : null,
+    } : author ? { ...author, contentAvailable: false, media: [], article: false, quoted: null } : null,
   };
 }
 

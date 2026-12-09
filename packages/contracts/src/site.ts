@@ -7,6 +7,8 @@ import { isoWeekRange, monthDay } from "./time.ts";
 export interface SourceRef {
   /** The name readers see (publication/rules.ts publicSourceName), as is every source name here. */
   name: string;
+  iconUrl?: string | null;
+  iconSrcSet?: string;
 }
 
 export interface MediaView {
@@ -46,6 +48,8 @@ export interface XPostView {
   handle: string;
   avatarUrl: string | null;
   avatarSrcSet?: string;
+  /** False when only author metadata is available under the current full-text grant. */
+  contentAvailable?: boolean;
   text: string;
   translation: string | null;
   /** translation: Chinese translation of the quoted post, when it is in another language. */
@@ -58,6 +62,36 @@ export interface XPostView {
 export interface StoryRef {
   publicId: string;
   title: string;
+}
+
+export type AssetKind = "crypto" | "us_stock" | "macro";
+export type AssetRole = "primary" | "related";
+export type AssetBias = "bullish" | "bearish" | "neutral";
+
+export interface MarketAssetRef {
+  symbol: string;
+  kind: AssetKind;
+  role: AssetRole;
+  bias: AssetBias;
+}
+
+export type CatalystType =
+  | "listing"
+  | "security"
+  | "unlock_supply"
+  | "etf_flow"
+  | "regulation"
+  | "protocol"
+  | "funding_mna"
+  | "earnings"
+  | "macro"
+  | "none";
+
+export type CatalystImpact = "high" | "medium" | "low" | "none";
+
+export interface MarketCatalyst {
+  type: CatalystType;
+  impact: CatalystImpact;
 }
 
 /** What every site answer about an article carries; a card and a page each add the X post in their own form. */
@@ -78,11 +112,15 @@ export interface ItemSummary {
   selected: boolean;
   channel: "news" | "x";
   story: StoryRef | null;
+  /** Structured crypto/US-equity/macro symbols extracted during analysis. */
+  assets?: MarketAssetRef[];
+  /** Structured market catalyst classification (type & price impact tier). */
+  catalyst?: MarketCatalyst | null;
 }
 
 /** The fields rendered by a site feed card; full original text lives in the item detail. */
-export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel"> {
-  x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "media" | "article"> & {
+export interface FeedItemSummary extends Pick<ItemSummary, "id" | "title" | "summary" | "reason" | "source" | "publishedAt" | "timelineAt" | "category" | "tags" | "score" | "selected" | "channel" | "assets" | "catalyst"> {
+  x: (Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet" | "contentAvailable" | "media" | "article"> & {
     quoted: Omit<NonNullable<XPostView["quoted"]>, "url"> | null;
   }) | null;
   /**
@@ -127,6 +165,7 @@ export interface TimelineFilters {
   channel: ChannelKey;
   category: CategoryKey | null;
   tag: string | null;
+  symbol?: string | null;
 }
 
 export interface TimelineResponse {
@@ -251,6 +290,8 @@ export interface StoryReportView {
   title: string;
   summary: string | null;
   source: SourceRef & { firstParty: boolean };
+  channel: "news" | "x";
+  x: Pick<XPostView, "authorName" | "handle" | "avatarUrl" | "avatarSrcSet"> | null;
   publishedAt: string;
   selected: boolean;
 }

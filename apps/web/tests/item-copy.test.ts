@@ -4,9 +4,37 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { chromium, expect, webkit } from "@playwright/test";
-import { fakeApi, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
+import { FIXTURE_AT, fakeApi, feedItem, itemDetail, startWebServer, visit, type WebServer } from "./web-server.ts";
 
 const markdown = "# 复制检查\n\n固定正文";
+
+test("X author metadata preserves the headline and summary when full text is unavailable", async () => {
+  const title = "仅摘要的 X 新闻标题";
+  const author = { authorName: "头像作者", handle: "avatar_author", avatarUrl: null, contentAvailable: false, media: [], article: false, quoted: null };
+  const item = feedItem({ id: "x-author", title, summary: "允许公开的摘要", channel: "x", x: author });
+  const api = fakeApi((url) => {
+    if (url.pathname === "/api/site/timeline") return { filters: { channel: "all", category: null, tag: null }, cards: [{ key: item.id, anchorAt: FIXTURE_AT, item, group: null }], nextCursor: null, hot: null, dayCounts: { "2026-10-04": 1 } };
+    if (url.pathname === "/api/site/items/x-author") return itemDetail({ ...item, x: author, body: null, hasTranslation: false });
+  });
+  const browser = await chromium.launch({ channel: "chromium" });
+  let web: WebServer | undefined;
+  try {
+    web = await startWebServer(api);
+    for (const width of [390, 1366]) {
+      const page = await browser.newPage({ viewport: { width, height: 900 } });
+      await visit(page, web.origin + "/");
+      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      await expect(page.getByText("@avatar_author", { exact: true })).toHaveCount(1);
+      await page.getByRole("link", { name: title, exact: true }).click();
+      await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+      await expect(page.getByText("允许公开的摘要", { exact: true })).toBeVisible();
+      await page.close();
+    }
+  } finally {
+    await browser.close();
+    await web?.stop();
+  }
+});
 
 test("article actions support keyboard navigation and return focus on Escape", async () => {
   const api = fakeApi((url, res) => {

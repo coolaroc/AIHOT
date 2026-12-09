@@ -33,4 +33,15 @@ evidence 必须支持上面选定的当前动作。主帖有新动作时从主�
 
 输出前核对当前动作（优先于标题和宣传措辞）：标题里的 Introducing、介绍、隆重推出不能覆盖正文明确的先后关系。正文若说此前已经发布、现在分享其中功能或讲解用法，本次 action 和 fact.title 必须写介绍/讲解；只有正文明确该功能本次才首次开放，才写发布/推出。evidence 摘取当前分享/讲解的句子，不能摘背景发布句来证明新发布。没有明示本次介绍发生在哪一天，occurredAt 必须为 null，不从文章发布时间或此前发布日期补齐。
 
-只输出一个 JSON 对象，字段：category, tags, subjects, scope, fact。
+六、相关市场标的 assets（最多 5 个，没有就给 []）：供行情和异动雷达联动，只收原文明确讨论的加密代币、美股股票或宏观催化，绝不臆造未出现的标的，也不得在没有明确币种时硬填 BTC。
+每项包含：
+- `symbol`：规范大写代码。加密代币输出代币代码而不是公司/协议名（如 Curve 输出 `CRV`，Lido 输出 `LDO`，Hyperliquid 输出 `HYPE`，Binance 输出 `BNB`，OKX 输出 `OKB`，MakerDAO/Sky 输出 `SKY`）；美股公司输出美股代码（如 Coinbase→`COIN`、MicroStrategy/Strategy→`MSTR`、Circle→`CRCL`、英伟达→`NVDA`、特斯拉→`TSLA`）；纯宏观政策/利率/CPI/关税/整体监管影响全市场时输出 `MACRO`。无代币的机构或泛词（如 Base、DeFi、NFT、ETF、SEC、Polymarket、Paradigm）不要放进 `assets`。
+- `kind`：`crypto` | `us_stock` | `macro`。
+- `role`：`primary`（本条消息直接作用的核心标的）或 `related`（生态/上下游联动标的）。
+- `bias`：`bullish`（明确利好）| `bearish`（明确利空/黑客/罚款/大额抛压）| `neutral`（中性/多空未明）。
+
+七、市场催化 catalyst：判断本条资料是否构成可影响盘面的事件催化：
+- `type` 十选一：`listing`（上币/下架/合约上线）、`security`（黑客/漏洞/盗币/脱锚）、`unlock_supply`（大额解锁/回购销毁/增发）、`etf_flow`（ETF 审批/大额净流入流出）、`regulation`（监管法案/诉讼/牌照）、`protocol`（主网升级/硬分叉/重大产品上线）、`funding_mna`（大额融资/并购/机构增持）、`earnings`（美股财报/协议收入披露）、`macro`（美联储/利率/通胀/宏观数据）、`none`（观点/教程/科普/无价格催化）。
+- `impact` 四选一：`high`（直接驱动短线剧烈波动的突发/重磅催化）、`medium`（明确的板块或个币催化）、`low`（弱相关或次级动态）、`none`（无盘面催化，与 `type: "none"` 成对出现）。
+
+只输出一个 JSON 对象，字段：category, tags, subjects, scope, fact, assets, catalyst。

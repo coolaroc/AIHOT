@@ -390,18 +390,22 @@ export interface XShard {
 }
 
 /**
- * Accounts that can share a search, per participation mode, in a stable order (by source id) and
+ * Accounts that can share a search, per participation mode and interval, in a stable order (by source id) and
  * packed into queries under the length limit. The same sources give the same shards, so a shard's
  * accounts stay together between runs; a source added or removed shifts only the shards after it.
  */
-export function planXShards(sources: Array<Pick<SourceRow, "id" | "kind" | "config" | "cursor" | "participation_mode">>): XShard[] {
-  const byMode = new Map<string, Array<{ id: string; handle: string; selfThread: boolean }>>();
+export function planXShards(sources: Array<Pick<SourceRow, "id" | "kind" | "config" | "cursor" | "participation_mode" | "interval_minutes">>): XShard[] {
+  const groups = new Map<string, { mode: string; list: Array<{ id: string; handle: string; selfThread: boolean }> }>();
   for (const s of sources) {
     const handle = shardHandle(s);
-    if (handle) byMode.set(s.participation_mode, [...(byMode.get(s.participation_mode) ?? []), { id: s.id, handle, selfThread: !!selfThreadHandle(s) }]);
+    if (!handle) continue;
+    const key = `${s.participation_mode}:${s.interval_minutes}`;
+    const group = groups.get(key) ?? { mode: s.participation_mode, list: [] };
+    group.list.push({ id: s.id, handle, selfThread: !!selfThreadHandle(s) });
+    groups.set(key, group);
   }
   const shards: XShard[] = [];
-  for (const [mode, list] of [...byMode].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [, { mode, list }] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
     list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     let current: typeof list = [];
     const close = () => {

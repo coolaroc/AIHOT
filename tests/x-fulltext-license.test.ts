@@ -77,7 +77,7 @@ async function fixture(options: {
   const [publication] = await sql`SELECT body_mode, eligible FROM publications WHERE article_id = ${id}`;
   assert.equal(publication!.body_mode, options.full && (!options.bodyStatus || options.bodyStatus === "ok") ? "full" : "summary");
   assert.equal(publication!.eligible, (!!summary || options.shape === "quote-only") && (!options.mode || options.mode === "editorial"));
-  return { id, source, key, fact, story, url, summary, main, zh, quoted, quotedZh, media, markers: [main, zh, quoted, quotedZh, media] };
+  return { id, source, key, fact, story, url, summary, main, zh, quoted, quotedZh, media, xPost, markers: [main, zh, quoted, quotedZh, media] };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -93,6 +93,17 @@ function noContent(body: string, f: Fixture) {
   for (const marker of f.markers) assert.ok(!body.includes(marker), `未授权内容泄露：${marker}`);
 }
 
+function authorOnly(x: any, f: Fixture) {
+  if (!f.url.startsWith("https://x.com/")) return assert.equal(x, null);
+  assert.equal(x.authorName, f.xPost?.authorName ?? "许可测试来源");
+  assert.equal(x.handle, f.xPost?.handle ?? "");
+  assert.equal(x.contentAvailable, false);
+  assert.deepEqual(x.media, []);
+  assert.equal(x.quoted, null);
+  if (f.xPost) assert.equal(new URL(x.avatarUrl).searchParams.get("u"), "https://example.org/avatar.png");
+  else assert.equal(x.avatarUrl, null);
+}
+
 async function summaryDetail(f: Fixture) {
   for (const suffix of ["", "/original"]) {
     const response = await get(`/api/site/items/${f.id}${suffix}`);
@@ -101,7 +112,8 @@ async function summaryDetail(f: Fixture) {
     assert.equal(detail.summary, f.summary);
     assert.equal(detail.links.original, f.url);
     noContent(response.body, f);
-    assert.equal(detail.x, null);
+    authorOnly(detail.x, f);
+    assert.equal(new URL(detail.source.iconUrl).searchParams.get("u"), "https://example.org/source.png");
     assert.equal(detail.body, null);
     assert.equal(detail.readingMode, "full", "全文许可不等于严格仅摘要的人工可见性");
     assert.equal(detail.markdownAvailable, !!f.summary);
@@ -127,8 +139,47 @@ async function summaryLists(f: Fixture) {
   }
   // Topic pages and the other card lists share this projection.
   const [row] = await sql<ItemRow[]>`SELECT ${ITEM_COLUMNS} ${ITEM_FROM} WHERE p.article_id = ${f.id}`;
-  assert.equal(toFeedItemSummary(row!).x, null);
+  authorOnly(toFeedItemSummary(row!).x, f);
 }
+
+test("source icons and X author avatars are available across site feeds and story reports without full text", hidesPosts, async () => {
+  const f = await fixture();
+  for (const path of [`/api/site/timeline?tag=${f.key}`, `/api/site/pool?tag=${f.key}`]) {
+    const response = await get(path);
+    const data = response.json();
+    const item = data.cards?.find((c: any) => c.item.id === f.id)?.item ?? data.items?.find((i: any) => i.id === f.id);
+    assert.ok(item);
+    assert.equal(new URL(item.source.iconUrl).searchParams.get("u"), "https://example.org/source.png");
+    authorOnly(item.x, f);
+    noContent(response.body, f);
+  }
+  const response = await get(`/api/site/stories/${f.story}`);
+  const story = response.json();
+  for (const report of [...story.timeline, ...story.officialReports, ...story.developments.map((d: any) => d.representative)]) {
+    assert.equal(report.channel, "x");
+    assert.equal(new URL(report.source.iconUrl).searchParams.get("u"), "https://example.org/source.png");
+    assert.equal(new URL(report.x.avatarUrl).searchParams.get("u"), "https://example.org/avatar.png");
+    assert.equal(report.x.authorName, "许可测试作者");
+    assert.equal(report.x.handle, "license");
+  }
+  noContent(response.body, f);
+});
+
+test("current account icons replace only that account's avatar, and sources without icons remain readable", async () => {
+  for (const full of [false, true]) {
+    const f = await fixture({ full });
+    await sql`UPDATE sources SET config = ${sql.json({ query: "from:LICENSE -filter:replies" })} WHERE id = ${f.source}`;
+    const own = (await get(`/api/site/items/${f.id}`)).json();
+    assert.equal(new URL(own.x.avatarUrl).searchParams.get("u"), "https://example.org/source.png");
+    await sql`UPDATE articles SET x_post = jsonb_set(x_post, '{handle}', '"another"'::jsonb) WHERE id = ${f.id}`;
+    const repost = (await get(`/api/site/items/${f.id}`)).json();
+    assert.equal(new URL(repost.x.avatarUrl).searchParams.get("u"), "https://example.org/avatar.png");
+    await sql`UPDATE sources SET icon_url = NULL WHERE id = ${f.source}`;
+    const noIcon = (await get(`/api/site/items/${f.id}`)).json();
+    assert.equal(noIcon.source.iconUrl, null);
+    assert.equal(new URL(noIcon.x.avatarUrl).searchParams.get("u"), "https://example.org/avatar.png");
+  }
+});
 
 async function feedItem(path: string, f: Fixture) {
   const response = await get(path, 200, /(?:application|text)\/(?:rss\+)?xml/);
@@ -270,7 +321,7 @@ test("R10: summary-only and withdrawn visibility retain stricter detail and expo
     assert.equal(detail.readingMode, "summary-only");
     assert.equal(detail.markdownAvailable, false);
     assert.equal(detail.body, null);
-    assert.equal(detail.x, null);
+    authorOnly(detail.x, f);
     noContent(response.body, f);
   }
   await get(`/items/${f.id}/markdown`, 404, /text\/plain/);

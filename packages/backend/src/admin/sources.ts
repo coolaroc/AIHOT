@@ -15,7 +15,7 @@ import { serverModules } from "../modules.ts";
 import { fetchJsonList } from "../sources/json-list.ts";
 import { fetchRss } from "../sources/rss.ts";
 import { assertSupportedConfig, UnsupportedConfig } from "../sources/config-keys.ts";
-import { applyUsePace, enrichDetails, listingEntries, storedDetails } from "../sources/collect.ts";
+import { applySourcePace, enrichDetails, listingEntries, storedDetails } from "../sources/collect.ts";
 import { filterPublicationWindow } from "../sources/filters.ts";
 import { FetchError, type Candidate, type SourceRow } from "../sources/types.ts";
 import { fetchWebList } from "../sources/web-list.ts";
@@ -146,9 +146,9 @@ const kindHooks = (kind: string) => serverModules().flatMap((m) => m.sourceKinds
 export async function updateSource(id: string, input: { patch: unknown; version: string; reason?: string }, actor: string) {
   const patch = EDITABLE.parse(input.patch);
   const after = await saveSource(id, patch, input, actor);
-  if (!after || !patch.uses) return after;
-  // New uses may ask for a faster pace: from now, not from the next daily adaptation.
-  await applyUsePace(id);
+  if (!after || (!patch.uses && !serverModules().some((m) => m.sourceInterval))) return after;
+  // A changed tier or use takes its pace from now, not from the next daily adaptation.
+  await applySourcePace(id);
   return (await sql`SELECT * FROM sources WHERE id = ${id}`)[0];
 }
 
@@ -290,9 +290,8 @@ export async function createSource(input: unknown, actor: string): Promise<Befor
     await audit(actor, "source.create", `source:${s.id}`, null, null, s, { db: tx });
     return { created: true as const, source: row };
   });
-  if (!result.created || !s.uses.length) return result;
-  // Its uses may ask for a faster pace than the one it was created with.
-  await applyUsePace(s.id);
+  if (!result.created || (!s.uses.length && !serverModules().some((m) => m.sourceInterval))) return result;
+  await applySourcePace(s.id);
   const [source] = await sql<BeforeJson<AdminSource>[]>`SELECT * FROM sources WHERE id = ${s.id}`;
   return { created: true as const, source: source! };
 }

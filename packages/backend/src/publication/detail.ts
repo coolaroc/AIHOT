@@ -8,7 +8,7 @@ import { isChineseText, stripTagMarkup } from "../lib/text.ts";
 import { proxyBodyImages } from "../media/imgproxy.ts";
 import { textToHtml } from "../content/sanitize.ts";
 import { xArticleBody } from "../content/posts.ts";
-import { eventPageCondition, exportTranslation, isChineseBody, ITEM_COLUMNS, ITEM_FROM, seatHolders, showsPost, thinPageCondition, toItemSummary, xView, type ItemRow } from "./items.ts";
+import { eventPageCondition, exportTranslation, isChineseBody, ITEM_COLUMNS, ITEM_FROM, seatHolders, showsPost, thinPageCondition, toItemSummary, xAuthorView, xView, type ItemRow } from "./items.ts";
 import { evidenceCondition, listedCondition } from "./scope.ts";
 import { itemUrl, siteUrl } from "./links.ts";
 import { hasItemPage, publicSourceName } from "./rules.ts";
@@ -36,6 +36,11 @@ interface DetailRow extends ItemRow {
 export type DetailResult =
   | { kind: "found"; item: SiteItemDetail; row: DetailRow }
   | { kind: "not_found" };
+
+function authorView(row: ItemRow): SiteItemDetail["x"] {
+  const author = xAuthorView(row);
+  return author ? { ...author, contentAvailable: false, media: [], article: false, quoted: null } : null;
+}
 
 /** Adds stable ids to h2–h4 and returns the outline. */
 function withOutline(html: string): { html: string; outline: OutlineEntry[] } {
@@ -104,7 +109,9 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
       story: null,
       reason: null,
       tags: [],
-      x: null,
+      assets: [],
+      catalyst: null,
+      x: authorView(row),
       readingMode: "summary-only",
       author: null,
       body: null,
@@ -130,7 +137,7 @@ export async function loadItemDetail(id: string, language: "zh" | "original" = "
     WHERE fa.article_id = ${id} AND fa.role <> 'mention' AND st.merged_into IS NULL
     ORDER BY "publicId" LIMIT 6`;
 
-  let x: SiteItemDetail["x"] = null;
+  let x: SiteItemDetail["x"] = authorView(row);
   let reading: Pick<SiteItemDetail, "body" | "outline" | "hasTranslation" | "bodyLanguage"> = { body: null, outline: [], hasTranslation: false, bodyLanguage: "original" };
   if (showsPost(row)) {
     const post = xView(row, false, true);

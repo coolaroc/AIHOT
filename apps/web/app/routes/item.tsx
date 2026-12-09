@@ -235,7 +235,7 @@ export default function ItemPage() {
 /** Phones, while the article loads: what the card showed, in the article's own places. */
 function ItemPreview({ preview }: { preview: FeedItemSummary }) {
   const [toast, setToast] = useToast();
-  const isX = preview.channel === "x" && !!preview.x;
+  const isX = preview.channel === "x" && !!preview.x && preview.x.contentAvailable !== false;
   // A post reads under its author; one that publishes a long X Article reads like an article, under its headline.
   const isPost = isX && !preview.x!.article;
   // Without a reliable date from the original, the card's time is when it was collected, and says so.
@@ -351,7 +351,7 @@ function ItemView({ item, followups }: Loaded) {
   const bodyLabel = !item.body ? null : lang === "zh" && item.body.zhKind === "translation" ? "正文 · AI 翻译" : lang === "original" ? "正文 · 原文" : "正文";
   const isX = item.channel === "x" && !!item.x;
   // A post reads under its author; one that publishes a long X Article reads like an article, under its headline.
-  const isPost = isX && !item.x!.article;
+  const isPost = isX && item.x!.contentAvailable !== false && !item.x!.article;
   const byline = isX ? null : bylineOf(item.author, item.source.name);
   // Without a reliable date from the original, the time shown is when it was collected, labelled as such.
   const shownAt = item.publishedAt ?? item.discoveredAt;
