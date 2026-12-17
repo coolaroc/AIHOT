@@ -240,8 +240,14 @@ export interface SiteItemDetail extends ItemSummary {
   group: GroupInfo | null;
   /** When it leads its row on home: the row's other developments of that day, as the row lists them. */
   developments?: GroupReport[];
+  /** Inlined story follow-ups ("事件后续"), matching `/api/site/stories/:publicId/followups`. */
+  followups?: StoryFollowupsResponse | null;
   hasTranslation: boolean;
   bodyLanguage: "zh" | "original";
+  /** On sites with an English edition, true only when the EN page passes atomic readiness and is not a Chinese-origin stub. */
+  enIndexable?: boolean;
+  /** On English item responses, true when a Chinese-origin body was stripped so the EN page stays noindex. */
+  thinEnglish?: boolean;
   /** The pages its summary names (mentions.ts). */
   mentions: MentionTarget[];
 }
@@ -335,6 +341,27 @@ export interface StoryFactView {
  */
 export const STORY_INDEX_MIN_SOURCES = 2;
 
+export interface StoryArchiveEntry {
+  publicId: string;
+  title: string;
+  summary: string | null;
+  status: "active" | "watching" | "settled";
+  sourceCount: number;
+  reportCount: number;
+  firstReportAt: string | null;
+  latestAt: string | null;
+  topics: TopicLink[];
+}
+
+export interface StoriesArchiveResponse {
+  entries: StoryArchiveEntry[];
+  page: number;
+  pageCount: number;
+  pageSize: number;
+  total: number;
+  latestAt: string | null;
+}
+
 export interface StoryDetail {
   publicId: string;
   title: string;
@@ -366,6 +393,8 @@ export interface StoryDetail {
   related: Array<StoryRef & { relation: "storyline" | "related" }>;
   /** The topics its reports belong to, most reports first. */
   topics: TopicLink[];
+  /** On sites with an English edition, true only when the EN story passes source threshold and atomic readiness. */
+  enIndexable?: boolean;
   /** The pages its overview names (mentions.ts). */
   mentions: MentionTarget[];
 }

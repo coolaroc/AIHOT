@@ -15,6 +15,10 @@ export default defineServerModule({
     name: "main-site.outlooks", cron: "*/3 * * * *", when: () => outlookEnabled() && modelCallsEnabled(),
     run: async () => (await import("./backend/write-outlooks.ts")).writeOutlooks(),
   }],
+  tables: {
+    main_event_outlooks: "bounded",
+    main_event_snapshots: "bounded",
+  },
   retention: async now => {
     const rows = await sql`DELETE FROM main_event_outlooks WHERE created_at < ${now}::timestamptz - interval '3 days'`;
     const old = await sql`DELETE FROM main_event_snapshots WHERE sampled_at < ${now}::timestamptz - interval '3 days'`;

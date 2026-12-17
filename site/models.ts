@@ -29,13 +29,13 @@ export const PRESETS: Record<string, ModelPreset> = {
     extra: { thinking: { type: "disabled" } }, jsonMode: true,
     fallbackFor: {
       prefilter: "default", score: "default", understand: "default", summarize: "default", wording: "default", structure: "default",
-      group: "default", groupReview: "default", digest: "default", report: "default", translate: "default", feedback: "default",
+      group: "default", digest: "default", report: "default", translate: "default", feedback: "default",
     },
   },
   "deepseek-flash-think": {
     service: "deepseek", model: "deepseek-flash", baseUrlEnv: "DEEPSEEK_BASE_URL", apiKeyEnv: "DEEPSEEK_API_KEY", reasoningTokens: 4000, jsonMode: true,
     extra: { thinking: { type: "enabled" }, reasoning_effort: "medium" },
-    fallbackFor: { score: "aihub-flash-think", group: "aihub-flash-think", groupReview: "aihub-flash-think" },
+    fallbackFor: { score: "aihub-flash-think", group: "aihub-flash-think" },
   },
   "qwen3.7-flash": {
     service: "dashscope", model: "qwen3.7-flash", baseUrlEnv: "DASHSCOPE_BASE_URL", apiKeyEnv: "DASHSCOPE_API_KEY",
@@ -57,6 +57,6 @@ export const PRESETS: Record<string, ModelPreset> = {
 
 /**
  * 每一步默认用的模型（步骤见后台“模型与评测”页），值是上面的名字或 default。没写的步骤用 default。
- * 例：{ score: "glm-5.3-flash-selection", groupReview: "mimo-v2.6-flash" }
+ * 如 { score: "glm-5.3-flash-selection", group: "deepseek-flash" }。
  */
 export const DEFAULTS: Record<string, string> = {};

@@ -32,7 +32,7 @@ export interface V1ItemsResult {
 /** Single-item reads use the page's current visibility, source licence and translation revision. */
 export async function v1Item(id: string) {
   const result = await loadItemDetail(id);
-  if (result.kind === "not_found") return null;
+  if (result.kind !== "found") return null;
   const { item, row } = result;
   const html = row.redistributable ? item.body?.zh ?? item.body?.original ?? null : null;
   return {

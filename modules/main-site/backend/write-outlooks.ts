@@ -83,16 +83,25 @@ export function selectSuggestions(event: OutlookEvent, raw: unknown[]) {
   }).slice(0, 5);
 }
 
-export async function writeOutlooks(load = currentEvents, limit = 3) {
+function configuredInt(name: string, fallback: number, min: number, max: number) {
+  const raw = process.env[name]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
+}
+
+export async function writeOutlooks(load = currentEvents, limit?: number) {
   if (!outlookEnabled() || !modelCallsEnabled()) return;
+  const batchLimit = limit ?? configuredInt("EVENT_OUTLOOK_BATCH_LIMIT", 5, 1, 8);
+  const dailyLimit = configuredInt("EVENT_OUTLOOK_DAILY_LIMIT", 200, 10, 500);
   // The scheduled queue is singleton. Count receipts, including failed or empty generations, not published cards.
   const [row] = await sql`SELECT count(*)::int AS used FROM receipts
     WHERE purpose='event_outlook' AND created_at > now()-interval '24 hours'`;
-  const capacity = Math.min(3, limit, 60 - row!.used);
+  const capacity = Math.min(batchLimit, dailyLimit - row!.used);
   if (!(capacity > 0)) return { attempted: 0, failed: 0, suggestions: 0 };
   const missing = (await readOutlooks(await load())).filter(e => !e.generatedAt);
   // A failing top story must not monopolize every worker slot on subsequent runs.
-  const first = 3 * (Math.floor(Date.now() / 180_000) % Math.max(1, Math.ceil(missing.length / 3)));
+  const first = batchLimit * (Math.floor(Date.now() / 180_000) % Math.max(1, Math.ceil(missing.length / batchLimit)));
   const batch = missing.slice(first).concat(missing.slice(0, first)).slice(0, capacity);
   const results = await Promise.allSettled(batch.map(async event => {
     const { title, summary, latest, factAt } = event;

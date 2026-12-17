@@ -19,12 +19,6 @@ import { pickRepresentative, representativePriority, REPRESENTATIVE_COLUMNS, typ
 import { factSources } from "../publication/coverage.ts";
 import { evidenceCondition, listedCondition, ownFactEvidenceCondition } from "../publication/scope.ts";
 
-const SECONDARY_RELEASE_CATEGORY = (() => {
-  const release = RELEASE;
-  if (!release) return null;
-  return CATEGORIES.find((c) => c.key !== release.category && !("commentary" in c))?.key ?? null;
-})();
-
 export interface ReportSectionDef { key: string; label: string }
 
 /** Each distinct report section in pack order, keyed by the first immutable category key that owns it. */
@@ -350,14 +344,20 @@ async function missedFacts(start: Date, end: Date, coveredStories: ReadonlySet<n
       FROM active a
       JOIN fact_articles fa ON fa.fact_id = a.fact_id
       JOIN publications p ON p.article_id = fa.article_id
-      JOIN ${currentSignals()} cs ON cs.article_id = fa.article_id
-      WHERE ${evidenceCondition()} AND cs.observed_at < ${end}
+      -- Look up heat evidence by article. Flattening this join can rescan the full signal history for each candidate.
+      JOIN LATERAL (
+        SELECT cs.participant_key, cs.observed_at FROM ${currentSignals()} cs
+        WHERE cs.article_id = fa.article_id AND cs.observed_at < ${end}
+        OFFSET 0
+      ) cs ON true
+      WHERE ${evidenceCondition()}
         AND NOT EXISTS (SELECT 1 FROM fact_articles sfa JOIN publications sp ON sp.article_id = sfa.article_id
                         WHERE sfa.fact_id = fa.fact_id AND sfa.role <> 'mention' AND sp.selected AND sp.visibility = 'public')
       GROUP BY a.fact_id, a.story_id
       HAVING min(cs.observed_at) >= ${start}::timestamptz - interval '24 hours'
     ),
-    story_stats AS (
+    -- Compute the day's story totals once instead of re-aggregating them for each candidate fact.
+    story_stats AS MATERIALIZED (
       SELECT cs.story_id, count(DISTINCT cs.participant_key)::int AS story_parts
       FROM ${currentSignals()} cs
       WHERE cs.story_id IN (
@@ -480,13 +480,13 @@ export async function dailyEdition(date: string, start: Date, end: Date): Promis
     const storyId = rep.story_id;
     const previous = storyId === null ? null : memory.stories.get(storyId) ?? null;
     const score = Math.max(rep.score ?? 0, ...fs.filter((f) => f.selected).flatMap((f) => f.rows.map((r) => r.score ?? 0)));
-    // When a product-launch post leads a headline release event whose same fact or sibling
+    // When a post of the pack's lead category (RELEASE.leadCategory) leads a headline release event whose same fact or sibling
     // official fact explicitly announces the release, keep the event in the release section and count.
     const officialReleasePriority = Math.min(
       3,
       ...fs.flatMap((f) => f.rows.filter((r) => isRelease(r.category, r.tags)).map((r) => representativePriority(r))),
     );
-    const alignedRelease = RELEASE !== null && SECONDARY_RELEASE_CATEGORY !== null && rep.category === SECONDARY_RELEASE_CATEGORY && !previous && (
+    const alignedRelease = RELEASE?.leadCategory !== undefined && rep.category === RELEASE.leadCategory && !previous && (
       (rep.fact_id !== null && releaseFacts.has(rep.fact_id)) || officialReleasePriority < 3
     );
     const category = alignedRelease ? RELEASE!.category : rep.category;

@@ -4,11 +4,13 @@
 // revision before any step.
 //   1. prefilter: does the material belong to this industry at all (wide recall). Only BLOCK stops an
 //      item; a BLOCK on an original post without text counts as UNKNOWN;
-//   2. score: two independent scores against the source's threshold (tier and class, industry/selection.ts) decide 精选;
-//   3. structure: category, tags, subjects and the current news fact, beside scoring;
-//   4. writing, once the scores are in: the Chinese title, summary and reason by the content
-//      understanding for selected and near-selected items, by the cheaper title/summary prompts for the rest;
-//      copy that uses a word the site keeps from readers (industry/wording.ts) goes back once to change only those.
+//   2. score: one score first, plus a second independent score when the first falls within the critical
+//      band around the source's threshold (`[threshold - 12, threshold + 12]`, industry/selection.ts);
+//   3. structure + writing: selected items run structure and full content understanding (`reason_zh` is
+//      only shown on selected items); unselected items run a single merged structure+summary call when
+//      both steps share a model, or separate structure and summary calls otherwise (a short post the
+//      outage backup answered takes its copy from the short-post prompt). Copy that uses a
+//      word the site keeps from readers (industry/wording.ts) goes back once to change only those.
 // Material with only a title or a feed summary has its article page fetched before it is judged.
 import { describePublicationTime } from "../sources/dates.ts";
 import { z } from "zod";
@@ -22,20 +24,21 @@ import { chatJson, MODELS, type ContentPart } from "../providers/llm.ts";
 import { completeReceipt, failedReceiptId, failureKind, providerContentRefused } from "../providers/receipts.ts";
 import { collapseWhitespace } from "../lib/text.ts";
 import { modelRoute, modelSupportsVision } from "./models.ts";
-import { buildMaterial, firstImagePart, loadAnalyzeInput, loadArticleImageParts, type AnalyzeInputArticle } from "./input.ts";
+import { buildMaterial, firstImageEntry, loadAnalyzeInput, loadArticleImageParts, type AnalyzeInputArticle } from "./input.ts";
 import { pageFetchable } from "../content/extract.ts";
 import { syncArticleEventCopyTx } from "../events/copy.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import {
-  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, finalizeCopy, isShortTweetInput, looksZh, MAX_BODY_CHARS, missingEvidence,
-  needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, UNDERSTAND_SYSTEM, understandUser,
+  buildArticlePrompt, buildLongTweetPrompt, buildShortTweetPrompt, buildWritingDirectives, finalizeCopy, isShortTweetInput, looksZh, missingEvidence,
+  needsShortTweetTranslation, parseTranslateOutput, PREFILTER_SYSTEM, prefilterUser, translateInputOf, truncateBodyHeadTail, UNDERSTAND_SYSTEM, understandUser,
   type IdentityGuard,
 } from "./writing.ts";
 import { CATEGORY_GUIDE, CATEGORY_TAGS, ENTITIES, ENTITY_TAGS, ITEM_TYPES, normalizeTags, TOPIC_TAGS } from "./vocabulary.ts";
 import { MarketAssetSchema, MarketCatalystSchema, normalizeMarketAssets, normalizeMarketCatalyst } from "./assets.ts";
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
-import { isOfficialEditorialSource } from "../publication/rules.ts";
+import { normalizeStrippedImages } from "../media/imgproxy.ts";
+import { channelOf, isOfficialEditorialSource } from "../publication/rules.ts";
 import { wordingProblems } from "./wording.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
@@ -46,6 +49,7 @@ export const PROMPT_VERSIONS = {
   understand: promptVersion("understand"),
   summarize: promptVersion("summarize-article", "summarize-article-empty", "summarize-short-post", "summarize-short-post-quoted", "summarize-long-post", "summarize-long-post-quoted", "identity-context"),
   structure: promptVersion("structure"),
+  structureSummarize: promptVersion("structure-summarize", "identity-context"),
   wording: promptVersion("mend-wording"),
 } as const;
 /** Every step's prompt, as stored on each judgement. */
@@ -54,8 +58,19 @@ export const ANALYZE_PROMPT_VERSION = Object.values(PROMPT_VERSIONS).join("+");
 
 // Scoring
 
-/** Independent score calls per article; their sum decides, their mean (floored) is shown. */
+/** Maximum independent score calls per article; a second vote runs only inside the critical band around threshold. */
 export const SCORE_CALLS = 2;
+
+/**
+ * Half-width of the critical band around the source's selection threshold (`[threshold - 12, threshold + 12]`).
+ * Outside this band a single score decides immediately instead of running a second independent vote.
+ */
+export const SCORE_CRITICAL_BAND = 12;
+
+/** Whether the first score sits close enough to the source's threshold to require a second independent vote. */
+export function scoreNeedsSecondVote(firstScore: number, threshold: number): boolean {
+  return Math.abs(firstScore - threshold) <= SCORE_CRITICAL_BAND;
+}
 
 /**
  * The threshold on the mean score for a source (industry/selection.ts): its tier's, raised to its
@@ -68,7 +83,7 @@ export function selectionThreshold(source: { tier: string; selectionClass?: stri
   return Math.max(tier, (source.selectionClass && SELECTION.classes[source.selectionClass]?.threshold) || 0);
 }
 
-/** Unselected items above this mean are written like selected ones. */
+/** Kept exported for callers reading the industry pack's missed-story score floor; writing itself uses `scoresSelect`. */
 export const UNDERSTAND_FLOOR = SELECTION.understandFloor;
 
 /** Call parameters of the score step, unless the model sets its own (the site's preset, `scoreCall`). */
@@ -107,7 +122,7 @@ export function buildScoreInput(a: AnalyzeInputArticle): string {
     "请按系统规则评估以下单篇材料所代表的事件。只输出 attentionScore。",
     `【发布时间（北京时间）】\n${at ? a.publicationTime === undefined || a.publicationTime?.includes("T") ? scoreInputTime(at) : describePublicationTime(at, a.publicationTime) : "未知（收录时间不代表发布时间）"}`,
     `【标题】\n${a.title.trim()}`,
-    `【完整正文】\n${body.length > MAX_BODY_CHARS ? body.slice(0, MAX_BODY_CHARS) : body}`,
+    `【完整正文】\n${truncateBodyHeadTail(body)}`,
   ].join("\n\n");
 }
 
@@ -145,6 +160,11 @@ export const StructureSchema = z.object({
   catalyst: MarketCatalystSchema.nullable().catch(null),
 });
 
+const StructureSummarizeSchema = StructureSchema.extend({
+  titleZh: z.string().trim().min(1).max(300),
+  summaryZh: z.string().trim().min(1).max(4000),
+});
+
 const UnderstandSchema = z.object({
   itemType: z.enum(ITEM_TYPES),
   authorRole: z.enum(["principal", "observer", "relayer"]).catch("relayer"),
@@ -159,15 +179,20 @@ const SummarizeSchema = z.object({ titleZh: z.string(), summaryZh: z.string(), b
 
 const ZH_COUNT = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十", "十一", "十二"];
 
-/** The structure step owns the public category and tags, as well as grouping evidence (filled from the pack's vocabulary). */
-export const STRUCTURE_SYSTEM = promptText("structure", {
+const STRUCTURE_PROMPT_VARS = {
   categoryCount: ZH_COUNT[CATEGORIES.length] ?? String(CATEGORIES.length),
   categoryGuide: CATEGORY_GUIDE,
   categoryTags: CATEGORY_TAGS.join("、"),
   topicTags: TOPIC_TAGS.join("、"),
   entityTags: ENTITY_TAGS.join("、"),
   entities: Object.entries(ENTITIES).filter(([, e]) => !e.ownerOnly).map(([id, e]) => `${id}（${e.aliases.slice(0, 3).join("/")}）`).join("，"),
-});
+};
+
+/** The structure step owns the public category and tags, as well as grouping evidence (filled from the pack's vocabulary). */
+export const STRUCTURE_SYSTEM = promptText("structure", STRUCTURE_PROMPT_VARS);
+
+/** Merged structure + summary prompt for unselected articles when both steps share a model. */
+export const STRUCTURE_SUMMARIZE_SYSTEM = promptText("structure-summarize", STRUCTURE_PROMPT_VARS);
 
 /** Keep only quotes present both in the original material and in the text the structure model saw. */
 export function normalizeStructure(data: z.infer<typeof StructureSchema>, a: AnalyzeInputArticle) {
@@ -235,7 +260,7 @@ export function waitsForPage(a: AnalyzeInputArticle): boolean {
   return a.bodyStatus === "pending" && !a.bodyText && !a.xPost && pageFetchable(a.url, a.source.kind);
 }
 
-type StepOpts = { attemptTag?: string; scoreModel?: string };
+type StepOpts = { attemptTag?: string; scoreModel?: string; allVotes?: boolean };
 type ReceiptObserver = (receiptId: number) => void;
 
 /** A stopping worker finishes the stage it is in, never starts the next. */
@@ -295,7 +320,8 @@ async function runScores(
   const receiptIds: number[] = [];
   let reused = true;
   let usedModel = model;
-  // One after the other: the second call reuses the provider's cached prompt.
+  // One after the other: early-stop after vote 1 outside [threshold - 12, threshold + 12]; inside the band
+  // vote 2 runs next so the provider can reuse its cached prompt.
   for (let i = 0; i < SCORE_CALLS; i++) {
     checkAnalysisRunning();
     try {
@@ -310,9 +336,6 @@ async function runScores(
       values.push(res.data.attentionScore);
       receiptIds.push(res.receiptId);
       reused &&= res.reused;
-      // Early-stop clearly low-scoring items after the first call so we skip a redundant second score.
-      // Explicit model evaluations (opts.scoreModel) still run both calls for full threshold sweeps.
-      if (i === 0 && !opts.scoreModel && res.data.attentionScore < earlyStopCutoff(threshold)) break;
     } catch (error) {
       const receiptId = failedReceiptId(error);
       if (receiptId !== null) onReceipt?.(receiptId);
@@ -320,6 +343,7 @@ async function runScores(
       if (providerContentRefused(error)) return { model, threshold, values, receiptIds, reused: false, refused: true };
       throw error;
     }
+    if (i === 0 && !opts.allVotes && !scoreNeedsSecondVote(values[0]!, threshold)) break;
   }
   return { model: usedModel, threshold, values, receiptIds, reused };
 }
@@ -352,8 +376,44 @@ export async function runStructure(a: AnalyzeInputArticle, opts: StepOpts = {}):
   return { ...normalizeStructure(res.data, a), model: res.model, receiptId: res.receiptId, reused: res.reused };
 }
 
+/** Single-call structure extraction and Chinese summary for unselected articles when both steps share a model. */
+async function runStructureAndSummarize(
+  a: AnalyzeInputArticle,
+  opts: StepOpts,
+  route: { model: string; fallbackModel?: string },
+): Promise<{ structure: NonNullable<AnalysisRun["structure"]>; writing: NonNullable<AnalysisRun["writing"]> }> {
+  const t = translateInputOf(a);
+  checkAnalysisRunning();
+  const res = await chatJson({
+    ...route,
+    purpose: "structure_summarize_article",
+    subject: subjectOf(a),
+    promptVersion: PROMPT_VERSIONS.structureSummarize,
+    system: STRUCTURE_SUMMARIZE_SYSTEM,
+    user: `${buildMaterial(a)}\n${buildWritingDirectives(t)}`,
+    schema: StructureSummarizeSchema,
+    temperature: 0.2,
+    maxTokens: 2048,
+    attemptTag: tagged(opts.attemptTag, "structure-summarize"),
+  });
+  const d = res.data;
+  const structure = { ...normalizeStructure(d, a), model: res.model, receiptId: res.receiptId, reused: res.reused };
+  const copy = finalizeCopy(t, { titleZh: d.titleZh, summaryZh: d.summaryZh });
+  const writing: NonNullable<AnalysisRun["writing"]> = {
+    kind: "summarize", model: res.model, titleZh: copy.titleZh, summaryZh: copy.summaryZh, reasonZh: null,
+    identityGuard: copy.identityGuard, receiptIds: [res.receiptId], reused: res.reused,
+  };
+  // The outage backup keeps its structure, but writes short posts again with the short-post prompt, itself (the
+  // primary is not asked twice): on the merged prompt GLM left a short post's summary in English (2 of 11 replayed,
+  // one every time), on its own prompt 11 of 11 in Chinese (2026-12-10). A rewrite without both fields keeps the first copy.
+  if (res.model === route.model || !isShortTweetInput(t)) return { structure, writing };
+  const rewrite = await runSummarize(a, opts, { model: res.model });
+  if (rewrite.titleZh && rewrite.summaryZh) return { structure, writing: rewrite };
+  return { structure, writing: { ...writing, receiptIds: [...writing.receiptIds, ...rewrite.receiptIds], reused: writing.reused && rewrite.reused } };
+}
+
 /** Content understanding grounded in the original; null on a content-filter refusal. */
-export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun["writing"]> {
+export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {}, preloadedImages?: Map<string, ContentPart>): Promise<AnalysisRun["writing"]> {
   const route = await modelRoute("understand");
   const text = understandUser(a);
   const call = (image: ContentPart | null) => {
@@ -365,7 +425,9 @@ export async function runUnderstand(a: AnalyzeInputArticle, opts: StepOpts = {})
     });
   };
   // Image input is opt-in: an unspecified capability must not become a paid provider probe.
-  const image = modelSupportsVision(route.model) ? await firstImagePart(a) : null;
+  const imageEntry = modelSupportsVision(route.model) ? await firstImageEntry(a) : null;
+  if (imageEntry) preloadedImages?.set(imageEntry.url, imageEntry.part);
+  const image = imageEntry?.part ?? null;
   let res: Awaited<ReturnType<typeof call>>;
   try {
     res = await call(image);
@@ -436,7 +498,7 @@ async function mendWording(a: AnalyzeInputArticle, w: NonNullable<AnalysisRun["w
 }
 
 /** The title/summary prompts (articles, long and short posts). */
-async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<NonNullable<AnalysisRun["writing"]>> {
+async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts, route?: { model: string; fallbackModel?: string }): Promise<NonNullable<AnalysisRun["writing"]>> {
   const t = translateInputOf(a);
   const isX = t.sourceKind === "x_search";
   const short = isShortTweetInput(t);
@@ -445,10 +507,10 @@ async function runSummarize(a: AnalyzeInputArticle, opts: StepOpts): Promise<Non
   // A short post already in Chinese is its own copy, and too little text is not written up from a title.
   if (short && !needsShortTweetTranslation(main)) return { kind: "verbatim", model: null, titleZh: main, summaryZh: main, ...plain };
   if (!short && t.text.trim().length < 20) return { kind: "none", model: null, titleZh: looksZh(t.title) ? t.title : "", summaryZh: "", ...plain };
-  const route = await modelRoute("summarize");
+  const summarizeRoute = route ?? await modelRoute("summarize");
   checkAnalysisRunning();
   const res = await chatJson({
-    ...route,
+    ...summarizeRoute,
     purpose: "summarize_article",
     subject: subjectOf(a),
     promptVersion: PROMPT_VERSIONS.summarize,
@@ -476,33 +538,57 @@ export function awaitsMaterial(a: AnalyzeInputArticle): boolean {
   return missingEvidence(a) && !originalPostCopy(a.xPost, a.url);
 }
 
-/** First-score cutoff below which a second score call cannot realistically reach selection or understandFloor. */
-export function earlyStopCutoff(threshold: number): number {
-  return Math.min(threshold - 15, UNDERSTAND_FLOOR - 13);
+/**
+ * Projects a recorded score run onto `threshold` under the production critical-band rule:
+ * outside `[threshold - 12, threshold + 12]` only vote 1 decides; inside the band both votes are required.
+ */
+export function scoresAtThreshold(scores: AnalysisRun["scores"], threshold: number): AnalysisRun["scores"] {
+  if (!scores || scores.refused || scores.values.length === 0) return scores;
+  const values = scoreNeedsSecondVote(scores.values[0]!, threshold)
+    ? scores.values.slice(0, SCORE_CALLS)
+    : scores.values.slice(0, 1);
+  return { ...scores, threshold, values };
 }
 
-/** Sum of completed scores (1 when early-stopped clearly below threshold, else SCORE_CALLS); null when refused or empty. */
-function scoreSum(scores: AnalysisRun["scores"]): number | null {
-  return scores && !scores.refused && scores.values.length > 0 ? scores.values.reduce((total, v) => total + v, 0) : null;
+/** Valid complete score list (either two votes, or one early-stopped vote outside the critical band); null when refused or incomplete. */
+function completeScores(scores: AnalysisRun["scores"]): number[] | null {
+  if (!scores || scores.refused) return null;
+  if (scores.values.length === SCORE_CALLS) return scores.values;
+  if (scores.values.length === 1 && !scoreNeedsSecondVote(scores.values[0]!, scores.threshold)) return scores.values;
+  return null;
 }
 
-/** The score shown: mean of completed scores, floored (it never decides a half point on its own). */
+/** The score shown: floored mean of completed votes (single early-stopped score or mean of two votes). */
 export function shownScore(scores: AnalysisRun["scores"]): number | null {
-  const sum = scoreSum(scores);
-  return sum === null ? null : Math.floor(sum / scores!.values.length);
+  const values = completeScores(scores);
+  if (!values) return null;
+  const sum = values.reduce((total, v) => total + v, 0);
+  return Math.floor(sum / values.length);
 }
 
 /**
- * The selection rule on the scores: they add up to twice the source's threshold (or `threshold`,
- * when an evaluation sweeps it). Early-stopped single scores never select.
+ * The selection rule on the scores: completed votes average to at least the source's threshold (or `threshold`,
+ * when an evaluation sweeps it), compared by exact integer sum (`sum >= threshold * votes`).
+ * The item must also pass relevance (normalizeAnalysis).
  */
 export function scoresSelect(scores: AnalysisRun["scores"], threshold = scores?.threshold ?? null): boolean {
-  const sum = scoreSum(scores);
-  return sum !== null && scores!.values.length === SCORE_CALLS && threshold !== null && sum >= threshold * SCORE_CALLS;
+  const values = completeScores(scores);
+  if (!values || threshold === null) return false;
+  const sum = values.reduce((total, v) => total + v, 0);
+  return sum >= threshold * values.length;
+}
+
+/** Whether `runSummarize` can finish without a model call (original post, Chinese short post, or tiny body). */
+function summarizeSkipsModel(a: AnalyzeInputArticle, original: ReturnType<typeof originalPostCopy>): boolean {
+  if (original) return true;
+  const t = translateInputOf(a);
+  const short = isShortTweetInput(t);
+  const main = collapseWhitespace(t.mainText || t.title);
+  return (short && !needsShortTweetTranslation(main)) || (!short && t.text.trim().length < 20);
 }
 
 /** Runs the steps on the material as it is (or reuses their receipts) without writing business results. */
-export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): Promise<AnalysisRun> {
+export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}, preloadedImages?: Map<string, ContentPart>): Promise<AnalysisRun> {
   checkAnalysisRunning();
   // Missing article text waits for a later revision, before any paid step; displayable original posts keep their judgement.
   if (awaitsMaterial(a)) return { prefilter: null, scores: null, writing: null, structure: null };
@@ -510,7 +596,54 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): 
   if (prefilter.label === "BLOCK") return { prefilter, scores: null, writing: null, structure: null };
   const original = originalPostCopy(a.xPost, a.url);
   const failClosedRefusal = Boolean(editorialPolicy().reviewAnalysis);
-  // The structure step needs nothing from the scores: it runs beside them.
+
+  // Trusted official editorial sources still enter 精选 directly, so generate real AI copy and reason via understand regardless of score.
+  const officialEditorial = isOfficialEditorialSource({ id: a.source.id ?? "", participation_mode: a.source.participationMode ?? "" });
+
+  const [structureRoute, summarizeRoute] = await Promise.all([modelRoute("structure"), modelRoute("summarize")]);
+  const canMergeUnselected = !summarizeSkipsModel(a, original) && structureRoute.model === summarizeRoute.model;
+
+  if (canMergeUnselected) {
+    // Score first so unselected articles merge structure + summary into one high-cache model call,
+    // while refused scores skip structure altogether and selected articles run structure and understand in parallel.
+    const scores = await runSelectionScores(a, opts);
+    if (failClosedRefusal && scores?.refused) {
+      return { prefilter, scores, writing: null, structure: null };
+    }
+    if (officialEditorial || scoresSelect(scores)) {
+      // Writing checks the material itself and is never handed the structure's extracted conclusions.
+      const [structureRes, understoodRes] = await Promise.allSettled([
+        runStructure(a, opts),
+        runUnderstand(a, opts, preloadedImages),
+      ]);
+      if (failClosedRefusal) {
+        if (structureRes.status === "rejected" && providerContentRefused(structureRes.reason)) throw structureRes.reason;
+        if (understoodRes.status === "rejected" && providerContentRefused(understoodRes.reason)) throw understoodRes.reason;
+        if (understoodRes.status === "fulfilled" && understoodRes.value === null) {
+          return {
+            prefilter,
+            scores,
+            writing: { kind: "none", model: null, titleZh: "", summaryZh: "", reasonZh: null, understandRefused: true, receiptIds: [], reused: false },
+            structure: structureRes.status === "fulfilled" ? structureRes.value : null,
+          };
+        }
+      }
+      if (structureRes.status === "rejected") throw structureRes.reason;
+      if (understoodRes.status === "rejected") throw understoodRes.reason;
+      const structure = structureRes.value;
+      const understood = understoodRes.value;
+      const baseWriting = await mendWording(a, understood ?? await runSummarize(a, opts), opts);
+      const writing = understood === null ? { ...baseWriting, understandRefused: true } : baseWriting;
+      return { prefilter, scores, writing, structure };
+    }
+    const mergedRoute = { model: summarizeRoute.model, fallbackModel: summarizeRoute.fallbackModel ?? structureRoute.fallbackModel };
+    const combined = await runStructureAndSummarize(a, opts, mergedRoute);
+    const writing = await mendWording(a, combined.writing, opts);
+    return { prefilter, scores, writing, structure: combined.structure };
+  }
+
+  // Original posts, verbatim Chinese short posts, tiny bodies, or split-model admin overrides:
+  // structure runs beside scoring because unselected items will not merge structure and summary.
   const [structure, scoring] = await Promise.allSettled([runStructure(a, opts), runSelectionScores(a, opts)]);
   if (scoring.status === "rejected") {
     if (failClosedRefusal && structure.status === "rejected" && providerContentRefused(structure.reason)) throw structure.reason;
@@ -521,12 +654,8 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}): 
     return { prefilter, scores, writing: null, structure: structure.status === "fulfilled" ? structure.value : null };
   }
   if (structure.status === "rejected") throw structure.reason;
-  const sum = scoreSum(scores);
-  // Trusted official editorial sources still enter 精选 directly, so generate real AI copy and reason via understand regardless of score.
-  const officialEditorial = isOfficialEditorialSource({ id: a.source.id ?? "", participation_mode: a.source.participationMode ?? "" });
-  const near = officialEditorial || scoresSelect(scores) || (sum !== null && sum > UNDERSTAND_FLOOR * SCORE_CALLS);
-  // Writing checks the material itself and is never handed the structure's extracted conclusions.
-  const understood = !original && near ? await runUnderstand(a, opts) : undefined;
+  // Selected articles and trusted official editorial sources run full content understanding (`reason_zh` is shown on 精选).
+  const understood = !original && (officialEditorial || scoresSelect(scores)) ? await runUnderstand(a, opts, preloadedImages) : undefined;
   if (failClosedRefusal && understood === null) {
     return {
       prefilter,
@@ -579,6 +708,8 @@ export function normalizeAnalysis(run: AnalysisRun) {
     assets: run.structure?.assets ?? [],
     catalyst: run.structure?.catalyst ?? null,
     suppressOriginal: false,
+    summaryOnly: false,
+    strippedImages: [] as string[],
     withdrawn: false,
   };
 }
@@ -603,10 +734,11 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
   // Its page first; extraction queues the analysis again (normally the queue already routed it there).
   if (waitsForPage(input)) return { analysisId: null, stale: false, needsBody: true, output: null, receiptIds: [], reused: true };
   const reviewer = editorialPolicy().reviewAnalysis;
+  const preloadedImages = new Map<string, ContentPart>();
   let stepRefused = false;
   let run: AnalysisRun;
   try {
-    run = await runAnalysis(input, opts);
+    run = await runAnalysis(input, opts, preloadedImages);
   } catch (error) {
     if (!reviewer || !providerContentRefused(error)) throw error;
     stepRefused = true;
@@ -623,6 +755,9 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
       articleId,
       revision: input.revision,
       attemptTag: opts.attemptTag,
+      channel: channelOf(input.source.kind, !!input.xPost),
+      siteFulltext: input.source.siteFulltext,
+      browseFloor: SELECTION.browseFloor,
       title: input.title,
       url: input.url,
       excerpt: input.excerpt ?? "",
@@ -631,7 +766,7 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
       xQuotedText: input.rawXQuotedText ?? String(input.xPost?.quoted?.text ?? ""),
       xArticleText: input.xArticleText ?? "",
       imageCount: imageUrls.length,
-      loadImages: () => loadArticleImageParts(imageUrls),
+      loadImages: (loadOpts) => loadArticleImageParts(imageUrls, { ...loadOpts, preloaded: preloadedImages }),
       relevance: out.relevance as "pass" | "block" | "unknown",
       selected: out.selected,
       score: out.score,
@@ -650,16 +785,18 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
       if (reviewed.reasonZh !== undefined) out.reasonZh = reviewed.reasonZh;
       if (reviewed.fact !== undefined) out.fact = reviewed.fact;
       if (reviewed.suppressOriginal !== undefined) out.suppressOriginal = reviewed.suppressOriginal;
+      if (reviewed.summaryOnly !== undefined) out.summaryOnly = reviewed.summaryOnly;
+      if (reviewed.strippedImages !== undefined) out.strippedImages = normalizeStrippedImages(reviewed.strippedImages);
       if (reviewed.withdrawn !== undefined) out.withdrawn = reviewed.withdrawn;
       reviewMeta = reviewed.review;
       reviewReceipts = reviewed.receiptIds ?? [];
       reviewReused = reviewed.reused ?? (reviewReceipts.length === 0);
     }
   }
-  const receiptIds = [
+  const receiptIds = [...new Set([
     ...(run.prefilter ? [run.prefilter.receiptId] : []), ...(run.scores?.receiptIds ?? []), ...(run.writing?.receiptIds ?? []),
     ...(run.structure ? [run.structure.receiptId] : []), ...reviewReceipts,
-  ];
+  ])];
   const w = run.writing;
   const detail = {
     prefilter: run.prefilter && { label: run.prefilter.label, reason: run.prefilter.reason },
@@ -670,6 +807,8 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     ...(w?.identityGuard?.outcome === "fallback" ? { identityGuard: w.identityGuard } : {}),
     scope: out.scope, fact: out.fact, assets: out.assets, catalyst: out.catalyst,
     ...(out.suppressOriginal ? { suppressOriginal: true } : {}),
+    ...(out.summaryOnly ? { summaryOnly: true } : {}),
+    ...(out.strippedImages.length ? { strippedImages: out.strippedImages } : {}),
     ...(out.withdrawn ? { withdrawn: true } : {}),
     ...(reviewMeta ? { review: reviewMeta } : {}),
   };

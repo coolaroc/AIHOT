@@ -7,12 +7,13 @@ import { after, before, test } from "node:test";
 import { config } from "@aihot/backend/config";
 import { closeDb, sql, type Tx } from "@aihot/backend/db";
 import { stopBoss } from "@aihot/backend/jobs/queue";
+import { defineServerModule, installModules } from "@aihot/backend/modules";
 import { shutdownSignal } from "@aihot/backend/lib/shutdown";
 import { upsertMaterial } from "@aihot/backend/content/materials";
 import { collectSource, collectXShard, scheduleDueSources } from "@aihot/backend/sources/collect";
 import { refreshSourceIcons } from "@aihot/backend/sources/icons";
 import { fetchXSearch, HOT_SIGNAL_DELAY_MS, HOT_SIGNAL_MIN_FAVES, planXShards, receiptWindowStart, selfThreadHandle, shardQuery, signalFilteredX, xIdAt } from "@aihot/backend/sources/x";
-import { serverErrorRetryDelaysMs, socialdataServerError } from "@aihot/backend/providers/socialdata";
+import { getTweet, resetSocialdataStormState, searchTweets, serverErrorRetryDelaysMs, socialdataServerError } from "@aihot/backend/providers/socialdata";
 import { ProviderRejectedError, ReceiptUnknownError } from "@aihot/backend/providers/receipts";
 
 const T = tag();
@@ -38,6 +39,7 @@ let refuseSearches = 0;
 let failPage2 = 0;
 const queries: string[] = [];
 const socialdata = await stub((_hit, req) => {
+  if (req.url.startsWith("/twitter/tweets/")) return tweet(POSTS[0]!);
   const q = new URL(req.url, "http://stub").searchParams.get("query") ?? "";
   queries.push(q);
   if (failSearches > 0) {
@@ -84,37 +86,51 @@ after(async () => {
 });
 
 test("shards keep to the query length and account limits, per participation mode", () => {
-  const long = Array.from({ length: 60 }, (_, i) => ({
-    id: `s${String(i).padStart(2, "0")}`, kind: "x_search" as const, participation_mode: (i % 2 ? "hot_signal" : "editorial") as "hot_signal" | "editorial", interval_minutes: 30,
-    uses: i % 2 === 1 && i % 5 === 0 ? ["free-tokens"] : [],
-    config: { query: `from:handle_${String(i).padStart(8, "0")} -filter:replies`, ...(i % 3 === 0 ? { publisherRole: "organization" } : {}) }, cursor: { lastTweetId: "1" },
-  }));
-  const own = { id: "s99", kind: "x_search" as const, participation_mode: "editorial" as const, interval_minutes: 30, uses: [], config: { query: "from:elonmusk -filter:replies (Grok OR xAI)" }, cursor: { lastTweetId: "1" } };
-  const fresh = { id: "s98", kind: "x_search" as const, participation_mode: "editorial" as const, interval_minutes: 30, uses: [], config: { query: "from:newaccount -filter:replies" }, cursor: null };
-  const shards = planXShards([...long, own, fresh]);
-  assert.deepEqual(shards.flatMap((s) => s.sourceIds).sort(), long.map((s) => s.id).sort(), "a query of its own and a first fetch stay out");
-  const sampleId = "2129317661616337322";
-  for (const s of shards) {
-    const members = s.sourceIds.map((id) => long.find((l) => l.id === id)!);
-    const handles = members.map((m) => /handle_\d+/.exec(m.config.query)![0]);
-    const selfThread = !!selfThreadHandle(members[0]!);
-    const filtered = signalFilteredX(members[0]!);
-    assert.ok(members.every((m) => !!selfThreadHandle(m) === selfThread), "plain and self-thread accounts are kept in separate shards");
-    assert.ok(members.every((m) => signalFilteredX(m) === filtered), "pure hot-signal accounts are sharded apart from accounts used by modules");
-    const q = shardQuery(handles, selfThread, filtered ? HOT_SIGNAL_MIN_FAVES : 0);
-    const full = filtered ? `${q} since_id:${sampleId} max_id:${sampleId}` : `${q} since_id:${sampleId}`;
-    assert.ok(full.length <= 512, `query with watermarks stays within 512 chars (got ${full.length})`);
-    assert.equal([...q.matchAll(/from:/g)].length, handles.length, "each handle appears once (no nested OR branches)");
-    assert.ok(s.sourceIds.length <= 24);
-    assert.ok(members.every((m) => m.participation_mode === s.mode), "modes are not mixed");
-  }
-  assert.deepEqual(planXShards([...long].reverse()).map((s) => s.key), shards.map((s) => s.key), "the same sources give the same shards");
-  const paced = long.map((source, i) => ({ ...source, interval_minutes: i % 3 === 0 ? 15 : 30 }));
-  const pacedShards = planXShards(paced);
-  assert.deepEqual(pacedShards.flatMap((s) => s.sourceIds).sort(), paced.map((s) => s.id).sort());
-  for (const shard of pacedShards) {
-    assert.equal(new Set(shard.sourceIds.map((id) => paced.find((source) => source.id === id)!.interval_minutes)).size, 1,
-      "ordinary accounts must not be polled at the priority accounts' faster pace");
+  installModules([defineServerModule({
+    name: "watcher",
+    sourceUses: { filtered: { label: "过滤", minutes: 180 }, live: { label: "实时", minutes: 60, unfilteredX: true } },
+  })]);
+  try {
+    const long = Array.from({ length: 60 }, (_, i) => ({
+      id: `s${String(i).padStart(2, "0")}`, kind: "x_search" as const, participation_mode: (i % 2 ? "hot_signal" : "editorial") as "hot_signal" | "editorial",
+      interval_minutes: 30,
+      tier: i % 2 === 1 && i % 15 === 0 ? "T1" : "T2",
+      uses: i % 2 === 1 && i % 5 === 0 ? (i % 10 === 5 ? ["live"] : ["filtered"]) : [],
+      config: { query: `from:handle_${String(i).padStart(8, "0")} -filter:replies`, ...(i % 3 === 0 ? { publisherRole: "organization" } : {}) }, cursor: { lastTweetId: "1" },
+    }));
+    assert.equal(signalFilteredX({ participation_mode: "hot_signal", tier: "T2", uses: ["filtered"] }), true, "default module uses keep T2 hot-signal accounts filtered");
+    assert.equal(signalFilteredX({ participation_mode: "hot_signal", tier: "T1", uses: ["filtered"] }), false, "T1 official hot-signal accounts stay unfiltered");
+    assert.equal(signalFilteredX({ participation_mode: "hot_signal", tier: "T1_5", uses: ["filtered"] }), false, "T1_5 official hot-signal accounts stay unfiltered");
+    assert.equal(signalFilteredX({ participation_mode: "hot_signal", tier: "T2", uses: ["live"] }), false, "uses with unfilteredX stay unfiltered");
+    const own = { id: "s99", kind: "x_search" as const, participation_mode: "editorial" as const, interval_minutes: 30, uses: [], config: { query: "from:elonmusk -filter:replies (Grok OR xAI)" }, cursor: { lastTweetId: "1" } };
+    const fresh = { id: "s98", kind: "x_search" as const, participation_mode: "editorial" as const, interval_minutes: 30, uses: [], config: { query: "from:newaccount -filter:replies" }, cursor: null };
+    const shards = planXShards([...long, own, fresh]);
+    assert.deepEqual(shards.flatMap((s) => s.sourceIds).sort(), long.map((s) => s.id).sort(), "a query of its own and a first fetch stay out");
+    const sampleId = "2129317661616337322";
+    for (const s of shards) {
+      const members = s.sourceIds.map((id) => long.find((l) => l.id === id)!);
+      const handles = members.map((m) => /handle_\d+/.exec(m.config.query)![0]);
+      const selfThread = !!selfThreadHandle(members[0]!);
+      const filtered = signalFilteredX(members[0]!);
+      assert.ok(members.every((m) => !!selfThreadHandle(m) === selfThread), "plain and self-thread accounts are kept in separate shards");
+      assert.ok(members.every((m) => signalFilteredX(m) === filtered), "filtered hot-signal accounts are sharded apart from unfiltered official/live accounts");
+      const q = shardQuery(handles, selfThread, filtered ? HOT_SIGNAL_MIN_FAVES : 0);
+      const full = filtered ? `${q} since_id:${sampleId} max_id:${sampleId}` : `${q} since_id:${sampleId}`;
+      assert.ok(full.length <= 512, `query with watermarks stays within 512 chars (got ${full.length})`);
+      assert.equal([...q.matchAll(/from:/g)].length, handles.length, "each handle appears once (no nested OR branches)");
+      assert.ok(s.sourceIds.length <= 24);
+      assert.ok(members.every((m) => m.participation_mode === s.mode), "modes are not mixed");
+    }
+    assert.deepEqual(planXShards([...long].reverse()).map((s) => s.key), shards.map((s) => s.key), "the same sources give the same shards");
+    const paced = long.map((source, i) => ({ ...source, interval_minutes: i % 3 === 0 ? 15 : 30 }));
+    const pacedShards = planXShards(paced);
+    assert.deepEqual(pacedShards.flatMap((s) => s.sourceIds).sort(), paced.map((s) => s.id).sort());
+    for (const shard of pacedShards) {
+      assert.equal(new Set(shard.sourceIds.map((id) => paced.find((source) => source.id === id)!.interval_minutes)).size, 1,
+        "ordinary accounts must not be polled at the priority accounts' faster pace");
+    }
+  } finally {
+    installModules([]);
   }
 });
 
@@ -450,8 +466,8 @@ test("an account takes the avatar on its own latest post, whatever its name show
   assert.equal(source!.icon_url, "https://pbs.twimg.com/profile_images/1/own.jpg", "its own post's avatar, not a later post by someone else");
 });
 
-test("pure hot-signal shards read a mature delayed window with min_faves, recover real-time transition lag, reuse receipts on retry, and keep module-used accounts unfiltered", async () => {
-  const hsHandles = [`ha${T}`, `hb${T}`, `hc${T}`];
+test("hot-signal shards read a mature delayed window with min_faves even with default module uses, while official T1 accounts stay unfiltered", async () => {
+  const hsHandles = [`ha${T}`, `hb${T}`, `hc${T}`, `hd${T}`];
   const hsIds = hsHandles.map((h) => `test-xs-${h}`);
   const windowEnd = receiptWindowStart() - HOT_SIGNAL_DELAY_MS;
   const oldChecked = windowEnd - 2 * 3600_000;
@@ -463,18 +479,21 @@ test("pure hot-signal shards read a mature delayed window with min_faves, recove
   const matureHigh = { id: xIdAt(windowEnd - 30 * 60_000) + 1n, handle: hsHandles[0]!, favorite: HOT_SIGNAL_MIN_FAVES };
   const matureLow = { id: xIdAt(windowEnd - 25 * 60_000) + 2n, handle: hsHandles[0]!, favorite: HOT_SIGNAL_MIN_FAVES - 1 };
   const tooFresh = { id: xIdAt(windowEnd + 20 * 60_000) + 3n, handle: hsHandles[1]!, favorite: 500 };
-  const usedLow = { id: xIdAt(windowEnd + 15 * 60_000) + 4n, handle: hsHandles[2]!, favorite: 0 };
-  POSTS.unshift(tooFresh, usedLow, matureLow, matureHigh, transitionLate);
+  const usedT2High = { id: xIdAt(windowEnd - 20 * 60_000) + 6n, handle: hsHandles[2]!, favorite: HOT_SIGNAL_MIN_FAVES };
+  const usedT2Low = { id: xIdAt(windowEnd - 15 * 60_000) + 7n, handle: hsHandles[2]!, favorite: 0 };
+  const officialLow = { id: xIdAt(windowEnd + 15 * 60_000) + 4n, handle: hsHandles[3]!, favorite: 0 };
+  POSTS.unshift(tooFresh, officialLow, usedT2Low, usedT2High, matureLow, matureHigh, transitionLate);
   try {
     for (let i = 0; i < hsIds.length; i++) {
       // hsIds[0] is already mature (covered up to oldChecked - 1s); hsIds[1] transitions from a real-time
       // check that already caught a post at oldChecked - 2m (newer than transitionLate at oldChecked - 5m).
-      const cursor = i === 0
+      // hsIds[2] is T2 with a default module use (stays filtered!); hsIds[3] is T1 official (stays unfiltered!).
+      const cursor = i === 0 || i === 2
         ? { initializedAt: new Date(oldChecked - 86_400_000).toISOString(), lastTweetId: String(oldWatermark), lastOkAt: new Date(oldChecked).toISOString(), lastOkMature: true }
         : { initializedAt: new Date(oldChecked - 86_400_000).toISOString(), lastTweetId: String(i === 1 ? recentCaughtWatermark : oldWatermark), lastOkAt: new Date(oldChecked).toISOString() };
       await sql`INSERT INTO sources (id, name, kind, config, tier, participation_mode, uses, interval_minutes, cursor, next_fetch_at)
                 VALUES (${hsIds[i]!}, ${hsHandles[i]!}, 'x_search', ${sql.json({ query: `from:${hsHandles[i]!} -filter:replies`, searchType: "Latest" })},
-                        'T2', 'hot_signal', ${i === 2 ? ["free-tokens"] : []}, 120,
+                        ${i === 3 ? "T1" : "T2"}, 'hot_signal', ${i >= 2 ? ["free-tokens"] : []}, 120,
                         ${sql.json(cursor)},
                         '2100-01-01')`;
     }
@@ -524,7 +543,16 @@ test("pure hot-signal shards read a mature delayed window with min_faves, recove
       "steady-state delayed shard uses the 1-second boundary cushion instead of 10-minute overlap",
     );
 
-    // 3. Immature real-time transition (lastOkAt > windowEnd, without lastOkMature): skips search without moving lastOkAt
+    // 3. T2 hot-signal account with a default module use (e.g. free-tokens) stays filtered & delayed (no min_faves:0 amplification).
+    const beforeUsedT2 = queries.length;
+    const usedT2 = await collectXShard(`hot_signal:used-t2-${T}`, [hsIds[2]!]);
+    assert.equal(usedT2.status, "ok");
+    const qUsedT2 = queries[beforeUsedT2]!;
+    assert.ok(qUsedT2.includes(`min_faves:${HOT_SIGNAL_MIN_FAVES}`) && qUsedT2.includes(`max_id:${xIdAt(windowEnd)}`), "T2 hot-signal with default module use keeps min_faves and maturity delay");
+    const storedUsedT2 = await sql<{ identity_key: string }[]>`SELECT identity_key FROM articles WHERE source_id = ${hsIds[2]!}`;
+    assert.deepEqual(storedUsedT2.map((r) => r.identity_key), [`x:${usedT2High.id}`], "0-like chatter is filtered out at X");
+
+    // 4. Immature real-time transition (lastOkAt > windowEnd, without lastOkMature): skips search without moving lastOkAt
     //    backwards or falsely setting lastOkMature, so the next run after windowEnd overtakes it still looks back 10 minutes.
     const newerOk = new Date(windowEnd + 30 * 60_000).toISOString();
     await sql`UPDATE sources SET cursor = (cursor - 'lastOkMature') || ${sql.json({ lastOkAt: newerOk })} WHERE id IN ${sql(purePair)}`;
@@ -536,16 +564,16 @@ test("pure hot-signal shards read a mature delayed window with min_faves, recove
     assert.deepEqual(afterSkip.map((c) => [c.lastOkAt, c.lastOkMature]), [[newerOk, undefined], [newerOk, undefined]],
       "lastOkAt never moves backwards and stays non-mature until a delayed window actually covers past it");
 
-    // 4. Hot-signal account with module uses (or mixed transition shard): unfiltered, real-time, 10-minute lookback, and clears lastOkMature.
+    // 5. Official T1 hot-signal account (or mixed transition shard): unfiltered, real-time, 10-minute lookback, and clears lastOkMature.
     await sql`UPDATE sources SET cursor = cursor || ${sql.json({ lastTweetId: String(oldWatermark), lastOkAt: new Date(oldChecked).toISOString(), lastOkMature: true })} WHERE id IN ${sql(hsIds)}`;
-    const beforeUsed = queries.length;
-    const mixed = await collectXShard(`hot_signal:mixed-${T}`, [hsIds[0]!, hsIds[2]!]);
+    const beforeOfficial = queries.length;
+    const mixed = await collectXShard(`hot_signal:mixed-${T}`, [hsIds[0]!, hsIds[3]!]);
     assert.equal(mixed.status, "ok");
-    const qMixed = queries[beforeUsed]!;
-    assert.ok(!qMixed.includes("min_faves:") && !qMixed.includes("max_id:"), "module-used hot-signal accounts stay unfiltered and undelayed");
+    const qMixed = queries[beforeOfficial]!;
+    assert.ok(!qMixed.includes("min_faves:") && !qMixed.includes("max_id:"), "official T1 hot-signal accounts stay unfiltered and undelayed");
     assert.equal(BigInt(/since_id:(\d+)/.exec(qMixed)![1]!), xIdAt(oldChecked - 10 * 60_000), "unfiltered shards keep the 10-minute lookback");
-    const storedUsed = await sql<{ identity_key: string }[]>`SELECT identity_key FROM articles WHERE source_id = ${hsIds[2]!}`;
-    assert.deepEqual(storedUsed.map((r) => r.identity_key), [`x:${usedLow.id}`], "0-like fresh post still reaches the module-used account");
+    const storedOfficial = await sql<{ identity_key: string }[]>`SELECT identity_key FROM articles WHERE source_id = ${hsIds[3]!}`;
+    assert.deepEqual(storedOfficial.map((r) => r.identity_key), [`x:${officialLow.id}`], "0-like fresh post still reaches the official T1 account");
     const afterMixed = (await cursorOf(hsIds[0]!)) as { lastTweetId: string; lastOkMature?: boolean };
     assert.equal(afterMixed.lastOkMature, undefined, "a real-time shard run clears lastOkMature so a later delayed run steps back 10 minutes");
     await sql`UPDATE sources SET cursor = cursor || '{"lastOkMature":true}'::jsonb WHERE id = ${hsIds[0]!}`;
@@ -553,9 +581,66 @@ test("pure hot-signal shards read a mature delayed window with min_faves, recove
     const afterSingle = (await cursorOf(hsIds[0]!)) as { lastTweetId: string; lastOkMature?: boolean };
     assert.equal(afterSingle.lastOkMature, undefined, "a real-time single-source run also clears lastOkMature");
   } finally {
-    POSTS.splice(0, 5);
+    POSTS.splice(0, 7);
     await sql`DELETE FROM articles WHERE source_id IN ${sql(hsIds)}`;
     await sql`DELETE FROM fetch_runs WHERE source_id IN ${sql(hsIds)}`;
     await sql`DELETE FROM sources WHERE id IN ${sql(hsIds)}`;
+  }
+});
+
+test("sustained SocialData 5xx storm sheds extra in-call retries, ignores cached reuse and lookup traffic, and recovers on the first live 200", async () => {
+  resetSocialdataStormState();
+  try {
+    // Seed one completed search receipt so we can verify cached reuse does not falsely clear a storm.
+    const cachedWindow = `storm-cached-${T}`;
+    const seeded = await searchTweets(`from:${HANDLES[0]!}`, { purpose: "source_fetch", subject: `storm-seed:${T}`, window: cachedWindow });
+    assert.equal(seeded.reused, false);
+
+    await sql`UPDATE sources SET cursor = (cursor - 'lastOkAt' - 'xBacklog') || ${sql.json({ lastTweetId: String(WATERMARK - 9n) })} WHERE id IN ${sql(IDS)}`;
+    // Two full 3-attempt failures establish a sustained 6-error search storm.
+    for (let round = 0; round < 2; round++) {
+      const before = queries.length;
+      failSearches = 3;
+      assert.equal((await collectXShard(`editorial:storm-${round}-${T}`, IDS)).status, "failed");
+      assert.equal(queries.length - before, 3, "pre-storm calls keep their full 2 retries");
+    }
+
+    // Neither a cached receipt hit nor a healthy lookup endpoint clears the active search storm.
+    const cached = await searchTweets(`from:${HANDLES[0]!}`, { purpose: "source_fetch", subject: `storm-seed:${T}`, window: cachedWindow });
+    assert.equal(cached.reused, true);
+    assert.ok(await getTweet(String(POSTS[0]!.id), { purpose: "source_fetch", subject: `storm-lookup:${T}` }));
+
+    // Third search call in active storm still sheds the 2nd retry (2 attempts instead of 3).
+    const beforeStorm = queries.length;
+    failSearches = 3;
+    assert.equal((await collectXShard(`editorial:storm-shed-${T}`, IDS)).status, "failed");
+    assert.equal(queries.length - beforeStorm, 2, "active 5xx storm sheds the second in-call retry");
+
+    // Verify shared cooldown paces live concurrent callers without delaying cached receipts.
+    serverErrorRetryDelaysMs.splice(0, serverErrorRetryDelaysMs.length, 40, 80);
+    failSearches = 2;
+    await assert.rejects(searchTweets(`from:${HANDLES[1]!}`, { purpose: "source_fetch", subject: `storm-cool-1:${T}`, window: `cool1-${T}` }));
+    const cachedStart = performance.now();
+    const fastCached = await searchTweets(`from:${HANDLES[0]!}`, { purpose: "source_fetch", subject: `storm-seed:${T}`, window: cachedWindow });
+    assert.equal(fastCached.reused, true);
+    assert.ok(performance.now() - cachedStart < 30, "cached receipt returns immediately without waiting for storm cooldown");
+
+    const liveStart = performance.now();
+    failSearches = 0;
+    const paced = await searchTweets(`from:${HANDLES[2]!}`, { purpose: "source_fetch", subject: `storm-cool-2:${T}`, window: `cool2-${T}` });
+    assert.equal(paced.reused, false);
+    assert.ok(performance.now() - liveStart >= 25, "live search waits out the shared storm cooldown before sending");
+    serverErrorRetryDelaysMs.fill(0);
+
+    // Recovered search resumes normal 3-attempt tolerance.
+    await sql`UPDATE sources SET cursor = (cursor - 'lastOkAt' - 'xBacklog') || ${sql.json({ lastTweetId: String(WATERMARK - 10n) })} WHERE id IN ${sql(IDS)}`;
+    const beforeRecovered = queries.length;
+    failSearches = 2;
+    assert.equal((await collectXShard(`editorial:storm-after-${T}`, IDS)).status, "ok");
+    assert.equal(queries.length - beforeRecovered, 4, "recovered search retries twice and completes both pages");
+  } finally {
+    failSearches = 0;
+    serverErrorRetryDelaysMs.splice(0, serverErrorRetryDelaysMs.length, 0, 0);
+    resetSocialdataStormState();
   }
 });
