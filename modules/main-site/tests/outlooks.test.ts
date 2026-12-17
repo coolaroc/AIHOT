@@ -217,6 +217,42 @@ test("OKX English US notices pin the region, complete order, publication clock a
   const proposal = (term: string) => ({ ...candidate, subject: "OKX", anchor: term, evidence: "release", source: watch.label,
     question: "OKX 美区英文公告是否有新标题包含“" + term + "”？", probe: { key: watch.key, op: "new_title", terms: [term] } });
   assert.deepEqual(selectSuggestions(event!, [proposal("迁移"), proposal("ZIL")]), [proposal("ZIL")]);
+
+  // Global English OKX feed (/help/*) has its own isolated contract and source key.
+  const globalConfig = { kind: "announcements", format: "okx_en_global_v5", label: "OKX 国际英文公告", aliases: ["OKX"],
+    url: "https://www.okx.com/api/v5/support/announcements" };
+  for (const invalid of [{ label: "OKX 美区英文公告" }, { label: "OKX" }, { selector: "#news" }, { kind: "rss" }]) {
+    process.env.EVENT_EVIDENCE_SOURCES = JSON.stringify([{ ...globalConfig, ...invalid }]);
+    assert.throws(authorities);
+  }
+  process.env.EVENT_EVIDENCE_SOURCES = JSON.stringify([globalConfig]);
+  const globalWatch = authorities()[0]!;
+  assert.notEqual(globalWatch.key, watch.key);
+  const globalRows = Array.from({ length: 20 }, (_, i) => ({ url: "https://www.okx.com/help/notice-" + i,
+    pTime: String(now - 1000 * (i + 1)), businessPTime: String(now + 60_000), title: "OKX global announcement " + i }));
+  const globalBody = encode(globalRows);
+  const globalValid = extractSnapshot(globalWatch, globalBody, now);
+  assert.ok("entries" in globalValid && globalValid.entries.length === 20);
+  assert.equal(globalValid.entries[0]!.publishedAt, new Date(now - 1000).toISOString());
+  for (const invalid of [{ url: "https://www.okx.com/en-us/help/notice-0" }, { url: "https://www.okx.com/en-gb/help/sample" },
+    { url: globalRows[1]!.url }, { url: globalRows[0]!.url + "?x" }]) {
+    assert.throws(() => extractSnapshot(globalWatch, encode([{ ...globalRows[0], ...invalid }, ...globalRows.slice(1)]), now));
+  }
+  const fakeGlobal = (date: number, age = "0") => async () => ({ status: 200, url: globalWatch.url, truncated: false,
+    headers: new Headers({ date: new Date(date).toUTCString(), age }), body: Buffer.from(globalBody), text: () => globalBody });
+  await assert.rejects(sample(globalWatch, fakeGlobal(now - 61_000)), /INVALID_FETCH_DATE/);
+  await sample(globalWatch, async (url, options) => {
+    assert.equal(url, globalWatch.url);
+    assert.equal(options?.maxRedirects, 0);
+    assert.equal(options?.headers?.["accept-language"], "en-US");
+    return fakeGlobal(now)();
+  });
+  const [globalEvent] = groupEvents([{ title: "OKX 宣布 ZIL 迁移", summary: "", latest: "", eventKey: "story:okx-global", refs: ["aihot:item:zil-global"],
+    factAt: new Date(now).toISOString(), origin: { itemId: "zil-global", sourceId: "test", url: globalRows[0]!.url, channel: "news", firstParty: true } }],
+    [], now, new Map(), await currentWatches(new Date()));
+  const globalProposal = (term: string) => ({ ...candidate, subject: "OKX", anchor: term, evidence: "release", source: globalWatch.label,
+    question: "OKX 国际英文公告是否有新标题包含“" + term + "”？", probe: { key: globalWatch.key, op: "new_title", terms: [term] } });
+  assert.deepEqual(selectSuggestions(globalEvent!, [globalProposal("迁移"), globalProposal("ZIL")]), [globalProposal("ZIL")]);
 });
 
 test("operator-pinned fields and official lists supply authenticated, replayable evidence, not model URLs", async t => {

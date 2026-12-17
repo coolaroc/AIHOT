@@ -5,6 +5,11 @@ import { z } from "zod";
 
 // Only the operator can add an authority. A new URL, field or label is a new contract.
 export const okxNotices = "https://www.okx.com/api/v5/support/announcements";
+const okxFormats = {
+  okx_en_us_v5: "OKX 美区英文公告",
+  okx_en_global_v5: "OKX 国际英文公告",
+} as const;
+export type OkxNoticeFormat = keyof typeof okxFormats;
 const source = z.object({
   label: z.string().trim().min(2).max(100), aliases: z.array(z.string().trim().min(2).max(64)).min(1).max(16),
   url: z.string().url().max(1024).refine(raw => {
@@ -12,11 +17,11 @@ const source = z.object({
     return u?.protocol === "https:" && !u.username && !u.password && !u.hash && !u.search && u.href === raw;
   }),
   kind: z.enum(["number", "rss", "announcements"]), selector: z.string().trim().min(1).max(200).optional(),
-  format: z.literal("okx_en_us_v5").optional(),
+  format: z.enum(["okx_en_us_v5", "okx_en_global_v5"]).optional(),
 }).strict().refine(s => {
   if (s.format || s.url === okxNotices) {
-    return s.format === "okx_en_us_v5" && s.url === okxNotices && s.kind === "announcements" &&
-      !s.selector && s.label === "OKX 美区英文公告";
+    return !!s.format && s.url === okxNotices && s.kind === "announcements" &&
+      !s.selector && s.label === okxFormats[s.format];
   }
   return (s.kind !== "rss") === !!s.selector;
 });

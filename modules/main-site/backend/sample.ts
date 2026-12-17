@@ -3,7 +3,7 @@ import { sql } from "@aihot/backend/db";
 import { guardedFetch } from "@aihot/backend/lib/http-fetch";
 import { sha256 } from "@aihot/backend/lib/ids";
 import { load } from "cheerio";
-import { authorities, evidenceEnabled, type Authority, type Snapshot } from "./event-evidence.ts";
+import { authorities, evidenceEnabled, type Authority, type OkxNoticeFormat, type Snapshot } from "./event-evidence.ts";
 
 // Static, complete official notice lists only. The operator selects a single container,
 // never a keyword-filtered set of rows. Article links identify entries and are never fetched.
@@ -36,17 +36,22 @@ function announcements(s: Authority, body: string, at: number): Snapshot {
 }
 
 // The public feed is regional. A different locale or a partial first page is not negative evidence.
-function okxAnnouncements(body: string, at: number): Snapshot {
+const okxUrlPatterns: Record<OkxNoticeFormat, RegExp> = {
+  okx_en_us_v5: /^https:\/\/www\.okx\.com\/en-us\/help\/[a-z0-9-]+$/,
+  okx_en_global_v5: /^https:\/\/www\.okx\.com\/help\/[a-z0-9-]+$/,
+};
+function okxAnnouncements(body: string, at: number, format: OkxNoticeFormat): Snapshot {
   const page = JSON.parse(body);
   const rows: unknown = page?.data?.[0]?.details;
   if (page?.code !== "0" || !Array.isArray(page.data) || page.data.length !== 1 ||
       !Array.isArray(rows) || rows.length !== 20) throw Error("INCOMPLETE_LIST");
+  const urlPattern = okxUrlPatterns[format];
   const seen = new Set<string>();
   let last = at;
   const entries = rows.map(row => {
     const { title, url, pTime } = row ?? {};
     if (typeof title !== "string" || !title.trim() || title.length > 400 || typeof url !== "string" ||
-        !/^https:\/\/www\.okx\.com\/en-us\/help\/[a-z0-9-]+$/.test(url) || seen.has(url) ||
+        !urlPattern.test(url) || seen.has(url) ||
         typeof pTime !== "string" || !/^[1-9]\d{12}$/.test(pTime) || Number(pTime) > last) throw Error("UNRELIABLE_NOTICE");
     seen.add(url);
     last = Number(pTime);
@@ -57,7 +62,7 @@ function okxAnnouncements(body: string, at: number): Snapshot {
 
 export function extractSnapshot(s: Authority, body: string, at: number): Snapshot {
   if (body.includes("\uFFFD")) throw Error("INVALID_ENCODING");
-  if (s.format === "okx_en_us_v5") return okxAnnouncements(body, at);
+  if (s.format === "okx_en_us_v5" || s.format === "okx_en_global_v5") return okxAnnouncements(body, at, s.format);
   if (s.kind === "announcements") return announcements(s, body, at);
   if (s.kind === "number") {
     const field = load(body)(s.selector!);
@@ -96,15 +101,16 @@ export async function sample(source: Authority, request = guardedFetch) {
   if (!evidenceEnabled() || !collectionEnabled()) return;
   const pinned = authorities().find(s => s.key === source.key);
   if (!pinned) throw Error("UNKNOWN_SOURCE");
+  const isOkx = pinned.format === "okx_en_us_v5" || pinned.format === "okx_en_global_v5";
   const headers: Record<string, string> = { "cache-control": "no-cache" };
-  if (pinned.format === "okx_en_us_v5") headers["accept-language"] = "en-US";
+  if (isOkx) headers["accept-language"] = "en-US";
   const response = await request(pinned.url, { maxRedirects: 0, timeoutMs: 8000, maxBytes: 1_500_000, headers });
   const at = Date.now();
   const age = Number(response.headers.get("age") ?? 0);
   if (response.status !== 200 || response.truncated || response.url !== pinned.url || !Number.isFinite(age) || age < 0 || age > 60) {
     throw Error("INVALID_FETCH");
   }
-  if (pinned.format === "okx_en_us_v5") {
+  if (isOkx) {
     const date = Date.parse(response.headers.get("date") ?? "");
     if (!Number.isFinite(date) || date > at + 10_000 || at - date > 60_000) throw Error("INVALID_FETCH_DATE");
   }

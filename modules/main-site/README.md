@@ -28,7 +28,10 @@ API 和 Worker 同设 `EVENT_EVIDENCE_SOURCES`，最多 16 条，由运营逐一
 
 - 只允许固定 HTTPS 地址，无登录、查询参数、片段或跳转。`number` 的 CSS 选择器须唯一，名称要写具体报告、字段及单位。新闻除匹配别名外，还须原始链接与报告一致，或正文有精确数字（归一值至少 6 字符）。只写约数的转述不足以绑定报告。`rss` 仅接收有稳定 HTTPS 条目链接、明确时区、按时间倒序的完整 RSS 2 列表（1–100 条），不是搜索结果或截断的社交动态。必须确认标题使用的语言适合原文关键词。
 - `announcements` 未指定 format 时只接完整的静态官方公告页。CSS 选择器匹配唯一列表容器，全部直接子元素（1–100 项）按发布时间倒序；每项内恰好一个同源、无参数和片段的稳定标题链接及一个独立的 `<time datetime="2026-12-16T08:30:00+08:00">`，时间精确到秒且带时区。重复链接、未来日期、残缺或歧义条目使整次采样失败；不访问详情页。
-- 候选格式（未核准、未启用）：`{"kind":"announcements","format":"okx_en_us_v5","label":"OKX 美区英文公告","url":"https://www.okx.com/api/v5/support/announcements","aliases":["OKX"]}`。固定美区英文，不能加 selector。仅核对首次出现的新标题与报道中的英文原词或代码，不是全球公告。按 `pTime` 毫秒判发布时间，不看业务生效时间。首页必须完整 20 条、倒序、链接唯一且限定 `/en-us/help/`；区域变化、Date 缺失/过旧或 Age 超过 60 秒视作缺采。用实际部署出口和受保护请求验证；不关闭 DNS 安全检查，不自动批准。
+- OKX 公告支持两种区域隔离格式（均不能加 selector，按实际部署出口二选一）：
+  - 美区英文：`{"kind":"announcements","format":"okx_en_us_v5","label":"OKX 美区英文公告","url":"https://www.okx.com/api/v5/support/announcements","aliases":["OKX"]}`（链接限定 `/en-us/help/`）。
+  - 国际英文：`{"kind":"announcements","format":"okx_en_global_v5","label":"OKX 国际英文公告","url":"https://www.okx.com/api/v5/support/announcements","aliases":["OKX"]}`（链接限定 `/help/`，适用于非美区海外出口，如副机直连）。
+  二者均仅核对首次出现的新标题与报道中的英文原词或代码，按 `pTime` 毫秒判发布时间（不看业务生效时间），要求首页完整 20 条、倒序、链接唯一且与格式区域严格一致；区域漂移、Date 缺失/过旧或 Age 超过 60 秒视作缺采。用实际部署出口和受保护请求验证；不关闭 DNS 安全检查，不自动批准。
 - 新标题只支持 `new_title`。运营须核准列表完整性、更新频率、发布时间和标题语言；不可使用搜索结果、仅靠脚本加载或经过关键词筛选的列表。新增标题满足指定原词不代表当事人回应，不据此认定 X 发帖或交易所表态。
 - `COLLECT_ENABLED=true`、独立服务令牌及来源配置齐备后，`main-site.event-evidence` 每分钟采样；独立于模型和出题开关。检查任务 attempted/failed 及 `main_event_snapshots` 每源最新时间、连续性，保留 3 日。下游要求间隔不超过 100 秒，至少两次采样，不补点。模型仅看匹配项的 key、名称、类型与值，不能提供 URL；probe 只允许 unchanged 或 new_title，供评审的题面按字段、数字或关键词固定。没有 probe 的题不能直接结算。
 - 用运行时已设置的来源配置，在仓库根目录运行以下命令，只打印来源名称与指纹。把核准 key 分别配置给下游评审服务与账本，不能自动全选。更换 label、URL、类型、format、选择器、别名（含顺序）均换 key；切换期间保留旧源采集直到所有旧单完成。
