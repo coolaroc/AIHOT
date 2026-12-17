@@ -5,15 +5,17 @@
 // an article wait and retry with backoff; only a permanent refusal or exhausted retries end in
 // "failed", which the admin re-queues in bulk.
 import type { PgBoss } from "pg-boss";
+import { ENGLISH } from "@aihot/contracts/english";
 import { sql, type Db } from "../db.ts";
 import { extractArticleBody, pageFetchable } from "../content/extract.ts";
 import { analyzeArticle } from "../editorial/analyze.ts";
+import { translateEnglishDemand } from "../editorial/english.ts";
 import { ANALYSIS_PURPOSES } from "../editorial/models.ts";
 import { isHistorical } from "../content/materials.ts";
 import { publishArticle } from "../publication/publish.ts";
 import { BudgetExceededError, failedReceiptId, failureKind } from "../providers/receipts.ts";
 import { editorialPolicy } from "../modules.ts";
-import { readsWhole, sourceFetchesBody } from "../sources/uses.ts";
+import { readsWholePost, sourceFetchesBody } from "../sources/uses.ts";
 import { shutdownSignal } from "../lib/shutdown.ts";
 import { articlePriority, enqueue, QUEUES, work } from "./queue.ts";
 
@@ -42,17 +44,32 @@ interface Route {
  * history adds no heat). A post of a source a module reads (sources.uses) is fetched like a report
  * while it is news: the module reads all of it.
  */
-type RouteRow = { body_status: string; participation_mode: string; kind: string; config: Record<string, unknown>; uses: string[]; url: string; bare: boolean; backfill: boolean; published_at: Date | null; discovered_at: Date };
+type RouteRow = {
+  body_status: string;
+  participation_mode: string;
+  kind: string;
+  config: Record<string, unknown>;
+  uses: string[];
+  url: string;
+  title: string;
+  excerpt: string | null;
+  body_text: string | null;
+  bare: boolean;
+  backfill: boolean;
+  published_at: Date | null;
+  discovered_at: Date;
+};
 
 const routeRows = sql`
-    SELECT a.id, a.body_status, s.participation_mode, s.kind, s.config, s.uses, a.url, (coalesce(a.body_text, '') = '' AND a.x_post IS NULL) AS bare,
+    SELECT a.id, a.body_status, s.participation_mode, s.kind, s.config, s.uses, a.url, a.title, a.excerpt, a.body_text,
+           (coalesce(a.body_text, '') = '' AND a.x_post IS NULL) AS bare,
            a.backfill, a.published_at, a.discovered_at
     FROM articles a JOIN sources s ON s.id = a.source_id`;
 
 function route(row: RouteRow): Route {
   const historical = isHistorical(row);
   const signal = row.participation_mode !== "editorial";
-  const whole = readsWhole(row) && (!signal || !historical);
+  const whole = readsWholePost(row, { title: row.title, excerpt: row.excerpt, bodyText: row.body_text, url: row.url }) && (!signal || !historical);
   const pending = row.body_status === "pending";
   const wantsBody = sourceFetchesBody(row.kind, row.config);
   const needsPage = whole && pageFetchable(row.url, row.kind) && (wantsBody || row.bare);
@@ -102,12 +119,15 @@ export function needsGrouping(m: { participationMode: string; historical: boolea
  * never reaches public surfaces). Returns whether it is discussion evidence to group.
  */
 export async function settleNonEditorial(articleId: string): Promise<{ group: boolean }> {
-  const [row] = await sql<{ participation_mode: string; backfill: boolean; published_at: Date | null; discovered_at: Date }[]>`
+  const [row] = await sql<{ participation_mode: string; backfill: boolean; published_at: Date | null; discovered_at: Date; has_pub: boolean }[]>`
     UPDATE articles a SET processing_state = 'skipped', processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
     FROM sources s WHERE s.id = a.source_id AND a.id = ${articleId} AND s.participation_mode <> 'editorial'
-    RETURNING s.participation_mode, a.backfill, a.published_at, a.discovered_at`;
+    RETURNING s.participation_mode, a.backfill, a.published_at, a.discovered_at,
+      EXISTS (SELECT 1 FROM publications p WHERE p.article_id = a.id) AS has_pub`;
   if (!row) return { group: false };
-  await publishArticle(articleId);
+  // Non-editorial material (hot_signal / isolated) never creates new publication rows; only an
+  // existing row (from an editorial source later downgraded) is updated so old visibility retracts.
+  if (row.has_pub) await publishArticle(articleId);
   return { group: needsGrouping({ participationMode: row.participation_mode, historical: isHistorical(row) }) };
 }
 
@@ -148,8 +168,17 @@ async function processRevision(articleId: string, row: NonNullable<Awaited<Retur
       return { state: "fetching-body" };
     }
     if (result.stale) return { state: "stale" }; // the newer revision has its own job
-    await publishArticle(articleId);
-    if (needsGrouping({ participationMode: row.participation_mode, historical: row.historical, relevance: result.output.relevance })) await enqueue(QUEUES.group, { articleId }, { singletonKey: articleId, priority: articlePriority({ signal: false, historical: row.historical }) });
+    const willGroup = needsGrouping({ participationMode: row.participation_mode, historical: row.historical, relevance: result.output.relevance });
+    if (willGroup) {
+      // Brand-new editorial reports publish once after grouping settles fact_id/story_id/selected,
+      // eliminating redundant double publications/pool_search writes and cache purges. Existing
+      // rows (revisions, re-evaluations, withdrawals) publish immediately so stale copy retracts at once.
+      const [existingPub] = await sql`SELECT 1 FROM publications WHERE article_id = ${articleId}`;
+      if (existingPub || result.output.withdrawn) await publishArticle(articleId);
+      await enqueue(QUEUES.group, { articleId }, { singletonKey: articleId, priority: articlePriority({ signal: false, historical: row.historical }) });
+    } else {
+      await publishArticle(articleId);
+    }
     await sql`UPDATE articles SET processing_attempts = 0, processing_retry_at = NULL, processing_queued_at = NULL
               WHERE id = ${articleId} AND revision = ${row.revision}`;
     return { state: result.output.relevance };
@@ -198,6 +227,9 @@ async function afterFailure(articleId: string, revision: number, error: unknown)
 
 export async function registerContentJobs(boss: PgBoss) {
   await work(boss, QUEUES.analyze, { localConcurrency: 6, pollingIntervalSeconds: 2 }, ({ articleId, attemptTag }) => processArticle(articleId, { attemptTag }));
+  if (ENGLISH !== null) {
+    await work(boss, QUEUES.englishDemand, { localConcurrency: 1, pollingIntervalSeconds: 2 }, (target) => translateEnglishDemand(target));
+  }
 }
 
 /**

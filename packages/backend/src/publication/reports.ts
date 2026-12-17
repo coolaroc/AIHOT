@@ -11,6 +11,7 @@ import { isoWeekRange, monthRange } from "@aihot/contracts/time";
 import { dailyUrl, itemUrl, periodUrl } from "./links.ts";
 import { publicSourceName } from "./rules.ts";
 import { listedCondition } from "./scope.ts";
+import { COVER_IMAGE_JOIN } from "./items.ts";
 import { mentionsIn } from "./mentions.ts";
 
 export type { PeriodKind, ReportKind };
@@ -295,6 +296,87 @@ export async function unavailableHeadlineIds(rows: Array<{ content: Record<strin
   }
 }
 
+export interface ReportFrontSummary {
+  leadTitle: string | null;
+  /** Atomic Chinese/text fields that english.ts `front` + `issueTitle` require in English for the EN page to be indexable. */
+  atomicTexts: string[];
+}
+
+/**
+ * Resolves visible lead titles and atomic English-readiness texts for a batch of reports,
+ * matching loadReport + english.ts `front` / `issueTitle` without loading full per-report availability.
+ */
+export async function reportFrontTexts(
+  rows: Array<{ kind: ReportKind; key: string; content: Record<string, any> }>,
+): Promise<Map<string, ReportFrontSummary>> {
+  const dailies = rows.filter((r) => r.kind === "daily");
+  const periodics = rows.filter((r) => r.kind !== "daily");
+  const periodicItemIds = periodics.flatMap((r) => entriesOf(r.content, "periodic").map((e) => e.itemId).filter((id): id is string => typeof id === "string" && !!id));
+  // Dailies without a written lead fall back to the first still-available highlight entry (and may read
+  // the article's current summary when the frozen citation omitted one), matching loadReport + citationMetadata.
+  const dailyFallbackIds: string[] = [];
+  for (const r of dailies) {
+    const c = r.content;
+    const hasCitedLead = !!c.leadItemId || !!writtenLeadId(c, "daily");
+    if (hasCitedLead || c.lead?.title?.trim()) continue;
+    const entries = entriesOf(c, "daily");
+    const byId = new Map(entries.filter((e) => e.itemId).map((e) => [String(e.itemId), e]));
+    const hlIds: string[] = Array.isArray(c.highlights) ? c.highlights.map((h: any) => typeof h === "string" ? h : h?.itemId).filter(Boolean) : [];
+    const candidates = hlIds.length ? hlIds.map((id) => byId.get(String(id))).filter((e): e is Record<string, any> => !!e) : entries.slice(0, 3);
+    for (const cand of candidates) if (cand.itemId) dailyFallbackIds.push(String(cand.itemId));
+  }
+  const [goneDailyHead, fallbackAvail, gonePeriodic] = await Promise.all([
+    dailies.length ? unavailableHeadlineIds(dailies, "daily") : Promise.resolve(new Set<string>()),
+    dailyFallbackIds.length ? availability(dailyFallbackIds) : Promise.resolve(new Map<string, Availability>()),
+    periodicItemIds.length ? unavailableIds(periodicItemIds) : Promise.resolve(new Set<string>()),
+  ]);
+  const goneDaily = new Set(goneDailyHead);
+  for (const [id, avail] of fallbackAvail) if (!avail.available) goneDaily.add(id);
+  const out = new Map<string, ReportFrontSummary>();
+  for (const r of rows) {
+    const c = r.content;
+    const atomic: Array<string | null | undefined> = [];
+    if (r.kind === "daily") {
+      const hasCitedLead = !!c.leadItemId || !!writtenLeadId(c, "daily");
+      const named = hasCitedLead ? issueLead(c, "daily", goneDaily) : null;
+      const leadTitle = (hasCitedLead ? named?.title : c.lead?.title)?.trim() || null;
+      const leadParagraph = hasCitedLead ? named?.leadParagraph ?? null : c.lead?.leadParagraph ?? null;
+      if (leadTitle) {
+        atomic.push(leadTitle, leadParagraph);
+      } else {
+        const entries = entriesOf(c, "daily");
+        const byId = new Map(entries.filter((e) => e.itemId).map((e) => [String(e.itemId), e]));
+        const hlIds: string[] = Array.isArray(c.highlights) ? c.highlights.map((h: any) => typeof h === "string" ? h : h?.itemId).filter(Boolean) : [];
+        const candidates = hlIds.length ? hlIds.map((id) => byId.get(String(id))).filter((e): e is Record<string, any> => !!e) : entries.slice(0, 3);
+        const fallback = candidates.find((e) => !e.itemId || !goneDaily.has(String(e.itemId)));
+        if (fallback) {
+          const fallbackSummary = fallback.summary ?? (fallback.itemId ? fallbackAvail.get(String(fallback.itemId))?.summary ?? null : null);
+          atomic.push(fallback.title, fallbackSummary);
+        }
+      }
+      const newsLead = issueLead(c, "daily", goneDaily)?.title.trim() || null;
+      out.set(`${r.kind}/${r.key}`, { leadTitle: newsLead ?? leadTitle, atomicTexts: atomic.filter((t): t is string => typeof t === "string" && !!t) });
+    } else {
+      const hasCitedLead = !!c.leadItemId || !!writtenLeadId(c, "periodic");
+      const named = hasCitedLead ? issueLead(c, "periodic", gonePeriodic) : null;
+      const period = periodOverview(c, r.kind, gonePeriodic);
+      const headline = periodicHeadline(c);
+      const leadTitle = (hasCitedLead ? named?.title : c.lead?.title ?? headline)?.trim() || null;
+      const defaultTitle = r.kind === "weekly" ? `${SITE.name} 周报 · ${r.key}` : `${SITE.name} 月报 · ${r.key}`;
+      const pageTitle = String((hasCitedLead && c.title === headline ? named?.title : c.title) ?? defaultTitle);
+      if (pageTitle !== defaultTitle) atomic.push(pageTitle);
+      if (period.composed) {
+        atomic.push(leadTitle, ...period.composed.named.map((n) => n.title));
+      } else {
+        atomic.push(leadTitle, period.text);
+      }
+      const newsLead = issueLead(c, "periodic", gonePeriodic)?.title.trim() || null;
+      out.set(`${r.kind}/${r.key}`, { leadTitle: newsLead ?? leadTitle, atomicTexts: atomic.filter((t): t is string => typeof t === "string" && !!t) });
+    }
+  }
+  return out;
+}
+
 /** Ids among the cited items that are no longer public, from an availability read. */
 const goneIn = (avail: Map<string, Availability>) => new Set([...avail].filter(([, a]) => !a.available).map(([id]) => id));
 
@@ -404,11 +486,11 @@ async function leadCover(itemId: string): Promise<{ url: string; srcSet?: string
   const [row] = await sql<{ m: { url: string; width?: number; height?: number } }[]>`
     SELECT img.m
     FROM publications p JOIN articles a ON a.id = p.article_id
-    CROSS JOIN LATERAL (
-      SELECT m FROM jsonb_array_elements(coalesce(a.media, '[]'::jsonb)) m
-      WHERE m->>'kind' = 'image' AND coalesce((m->>'width')::numeric, 800) >= 480 LIMIT 1
-    ) img
-    WHERE (p.article_id = ${itemId} OR p.story_id = (SELECT story_id FROM publications WHERE article_id = ${itemId}))
+    ${COVER_IMAGE_JOIN}
+    -- Gather fact ids once so both sides of the OR can use their indexes.
+    WHERE (p.article_id = ${itemId} OR p.fact_id = ANY(ARRAY(
+      SELECT id FROM facts WHERE story_id = (SELECT story_id FROM publications WHERE article_id = ${itemId})
+    )))
       AND ${listedCondition(new Date())} AND p.body_mode <> 'summary'
     ORDER BY (p.article_id = ${itemId}) DESC, p.first_party DESC, coalesce(p.score, 0) DESC, p.article_id
     LIMIT 1`;

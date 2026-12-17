@@ -61,8 +61,8 @@ export async function currentWatches(now: Date) {
 export async function readSnapshots(key: string, from: number, to: number) {
   const rows = await sql<{ sampled_at: Date; body_hash: string; facts: Snapshot }[]>`SELECT sampled_at, body_hash, facts
     FROM main_event_snapshots WHERE source_key=${key} AND sampled_at BETWEEN ${new Date(from)} AND ${new Date(to)}
-    ORDER BY sampled_at LIMIT 1601`;
-  if (rows.length > 1600) throw Error("TOO_MANY_SAMPLES");
+    ORDER BY sampled_at LIMIT 4097`;
+  if (rows.length > 4096) throw Error("TOO_MANY_SAMPLES");
   const observations: Record<string, Snapshot> = {};
   const samples = rows.map(r => {
     const hash = sha256(stableJson(r.facts));

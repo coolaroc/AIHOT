@@ -25,9 +25,11 @@ export const CATEGORIES = [
 /**
  * 这个行业最受关注的一类发布：日报报头的“N 个重大升级”、改分类后修订已出的报告都按它数。
  * category 是类别，tag 是标签，两者都对上才算；unit 接在数字后面。
+ * leadCategory 可不填：这类发布常由另一类报道领头时写那一类（AI 行业是产品帖先发新模型），
+ * 同一件事另有官方的发布报道，日报就把它算进发布；不填就不这样对齐。
  * 没有这样一类的行业设成 null，报头就不显示这个数。
  */
-export const RELEASE: { category: string; tag: string; unit: string } | null = { category: "l1-l2", tag: "协议升级", unit: "个重大升级" };
+export const RELEASE: { category: string; tag: string; unit: string; leadCategory?: string } | null = { category: "l1-l2", tag: "协议升级", unit: "个重大升级", leadCategory: "defi" };
 
 /** 周报月报的总述可以直接写、不必在报道里找到出处的行业通用词（小写）。站名会自动算进去。 */
 export const PLAIN_TERMS: readonly string[] = [
@@ -347,4 +349,121 @@ export const ENTITY_TO_ASSET_SYMBOL: Readonly<Record<string, { symbol: string; k
   okx: { symbol: "OKB", kind: "crypto" },
   tether: { symbol: "USDT", kind: "crypto" },
   circle: { symbol: "CRCL", kind: "us_stock" },
+};
+
+/**
+ * 行业事件聚簇词表（注入共享引擎 packages/backend/src/events/signature.ts）。
+ * 保持零 @aihot/* 反向依赖（@aihot/contracts 依赖 @aihot/industry），换行业时仅改此处配置即可。
+ */
+export const GROUPING_PACK = {
+  entities: [
+    { id: "ethereum", pattern: /ethereum|以太坊|\beth\b|pectra|fusaka|dencun|vitalik/i },
+    { id: "solana", pattern: /solana|\bsol\b|firedancer|anatoly|toly/i },
+    { id: "bitcoin", pattern: /bitcoin|比特币|\bbtc\b|satoshi|taproot/i },
+    { id: "sui", pattern: /\bsui\b|mysten\s?labs/i },
+    { id: "aptos", pattern: /\baptos\b|\bapt\b/i },
+    { id: "ton", pattern: /\bton\b|toncoin|the\s+open\s+network/i },
+    { id: "uniswap", pattern: /uniswap|unichain|\buni\b/i },
+    { id: "aave", pattern: /\baave\b|\bgho\b|avara/i },
+    { id: "makerdao", pattern: /makerdao|\bmkr\b|\bdai\b|\bsky\s?ecosystem\b|\busds\b/i },
+    { id: "lido", pattern: /\blido\b|\bsteth\b|\bldo\b/i },
+    { id: "curve", pattern: /\bcurve\b|\bcrv\b|crvusd/i },
+    { id: "hyperliquid", pattern: /hyperliquid|hyperevm|\bhype\b|hip-?\d/i },
+    { id: "ethena", pattern: /ethena|\busde\b|\bena\b/i },
+    { id: "pendle", pattern: /\bpendle\b/i },
+    { id: "chainlink", pattern: /chainlink|\blink\b|\bccip\b/i },
+    { id: "arbitrum", pattern: /arbitrum|\barb\b|offchain\s?labs/i },
+    { id: "optimism", pattern: /optimism|\bop\s?labs\b|superchain|\bop\s+mainnet\b/i },
+    { id: "starknet", pattern: /starknet|starkware|\bstrk\b/i },
+    { id: "zksync", pattern: /zksync|matter\s?labs/i },
+    { id: "polygon", pattern: /polygon|\bmatic\b|\bpol\b/i },
+    { id: "celestia", pattern: /celestia|\btia\b/i },
+    { id: "eigenlayer", pattern: /eigenlayer|eigenda|eigencloud|\beigen\b/i },
+    { id: "binance", pattern: /binance|币安|\bbnb\b|\bbsc\b|赵长鹏|\bcz\b/i },
+    { id: "coinbase", pattern: /coinbase|\bbase\b(?=\s*(?:链|chain|l2|app|生态|网络|mainnet))|brian\s+armstrong/i },
+    { id: "okx", pattern: /\bokx\b|欧易|\bokb\b|x\s+layer/i },
+    { id: "tether", pattern: /tether|\busdt\b|泰达/i },
+    { id: "circle", pattern: /circle|\busdc\b/i },
+    { id: "polymarket", pattern: /polymarket/i },
+    { id: "paradigm", pattern: /paradigm/i },
+    { id: "a16z-crypto", pattern: /a16z\s?crypto|\ba16z\b/i },
+    { id: "slowmist", pattern: /slowmist|慢雾|余弦/i },
+    { id: "peckshield", pattern: /peckshield|派盾/i },
+    { id: "certik", pattern: /certik/i },
+    { id: "flashbots", pattern: /flashbots|mev-?boost|suave/i },
+    { id: "vitalik", pattern: /vitalik|buterin|v神/i },
+    { id: "bybit", pattern: /\bbybit\b/i },
+    { id: "kraken", pattern: /\bkraken\b/i },
+    { id: "upbit", pattern: /\bupbit\b/i },
+    { id: "bithumb", pattern: /\bbithumb\b/i },
+    { id: "monad", pattern: /\bmonad\b/i },
+    { id: "berachain", pattern: /berachain|\bbera\b/i },
+    { id: "ondo", pattern: /\bondo\b/i },
+    { id: "blackrock", pattern: /blackrock|贝莱德|\bibit\b|\betha\b/i },
+    { id: "grayscale", pattern: /grayscale|灰度|\bgbtc\b/i },
+    { id: "microstrategy", pattern: /microstrategy|\bmstr\b|michael\s+saylor/i },
+    { id: "sec", pattern: /\bsec\b|美证交会|美国证监会/i },
+    { id: "cftc", pattern: /\bcftc\b/i },
+    { id: "fed", pattern: /美联储|\bfed\b|\bfomc\b|鲍威尔|powell/i },
+  ],
+  productFamilies: [
+    "uniswap",
+    "aave",
+    "curve",
+    "lido",
+    "pendle",
+    "ethena",
+    "arbitrum",
+    "optimism",
+    "op\\s+stack",
+    "starknet",
+    "zksync",
+    "polygon",
+    "celestia",
+    "eigenlayer",
+    "hyperliquid",
+    "eip",
+    "erc",
+    "bip",
+    "hip",
+    "sip",
+    "firedancer",
+    "reth",
+    "geth",
+    "bitcoin\\s+core",
+    "metamask",
+    "phantom",
+  ],
+  familyAliases: {
+    "op stack": "optimism",
+  },
+  ambiguousBareFamilies: ["base"],
+  hostSurfaces: [
+    /\b(binance\s+(?:alpha|futures|spot|launchpool|wallet|earn)|okx\s+(?:spot|futures|wallet|web3|jumpstart)|coinbase\s+(?:wallet|prime|advanced)|upbit|bithumb|bybit|hyperliquid|polymarket|unichain|hyperevm)\b/gi,
+  ],
+  benchmarks: [
+    { id: "defillama", pattern: /defillama|tvl\s*榜/i },
+    { id: "l2beat", pattern: /l2beat/i },
+    { id: "coingecko", pattern: /coingecko/i },
+    { id: "coinmarketcap", pattern: /coinmarketcap|\bcmc\b/i },
+    { id: "artemis", pattern: /\bartemis\b/i },
+    { id: "tokenterminal", pattern: /token\s*terminal/i },
+    { id: "dune", pattern: /\bdune\b/i },
+  ],
+  researchOrgs: ["messari", "delphi", "nansen", "glassnode", "kaiko", "chainalysis", "elliptic", "arkham", "coinshares", "electric capital", "galaxy research", "binance research"],
+  rollingUrlPrefixes: [
+    "https://www.binance.com/en/support/announcement",
+    "https://www.okx.com/help/section/announcements-latest-announcements",
+    "https://docs.hyperliquid.xyz/",
+    "https://eips.ethereum.org/",
+  ],
+} as const satisfies {
+  readonly entities: ReadonlyArray<{ readonly id: string; readonly pattern: RegExp }>;
+  readonly productFamilies: readonly string[];
+  readonly familyAliases?: Readonly<Record<string, string>>;
+  readonly ambiguousBareFamilies?: readonly string[];
+  readonly hostSurfaces: readonly RegExp[];
+  readonly benchmarks: ReadonlyArray<{ readonly id: string; readonly pattern: RegExp }>;
+  readonly researchOrgs: readonly string[];
+  readonly rollingUrlPrefixes: readonly string[];
 };

@@ -125,10 +125,20 @@ test("only the worker pays, only once per version; authentication, correction an
   assert.deepEqual(await read(), []);
   assert.equal(provider.hits(), 1);
 
+  const prevBatch = process.env.EVENT_OUTLOOK_BATCH_LIMIT;
+  const prevDaily = process.env.EVENT_OUTLOOK_DAILY_LIMIT;
+  delete process.env.EVENT_OUTLOOK_BATCH_LIMIT;
+  delete process.env.EVENT_OUTLOOK_DAILY_LIMIT;
+  t.after(() => {
+    if (prevBatch === undefined) delete process.env.EVENT_OUTLOOK_BATCH_LIMIT;
+    else process.env.EVENT_OUTLOOK_BATCH_LIMIT = prevBatch;
+    if (prevDaily === undefined) delete process.env.EVENT_OUTLOOK_DAILY_LIMIT;
+    else process.env.EVENT_OUTLOOK_DAILY_LIMIT = prevDaily;
+  });
   const marker = randomUUID();
   await sql`INSERT INTO receipts (logical_key,service,purpose,status,created_at)
     SELECT ${marker}::text || i, 'stub', 'event_outlook', 'failed',
-      CASE WHEN i = 59 THEN now()-interval '25 hours' ELSE now() END FROM generate_series(1,59) AS i`;
+      CASE WHEN i = 199 THEN now()-interval '25 hours' ELSE now() END FROM generate_series(1,199) AS i`;
   const load = async () => [1, 2, 3].map(n => ({ ...event, title: "CertiK 补充报告 " + n, eventKey: "story:" + n, revision: String(n).repeat(64) }));
   assert.deepEqual(await writeOutlooks(load, 99), { attempted: 1, failed: 0, suggestions: 1 });
   assert.equal(provider.hits(), 2);
