@@ -265,6 +265,61 @@ test("OKX English US notices pin the region, complete order, publication clock a
   assert.deepEqual(selectSuggestions(globalEvent!, [globalProposal("迁移"), globalProposal("ZIL")]), [globalProposal("ZIL")]);
 });
 
+test("Binance English notices pin one whole catalog, its English titles and the release clock", async t => {
+  const url = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20";
+  const config = { kind: "announcements", format: "binance_listing_en_v1", label: "币安新币上线英文公告", aliases: ["Binance", "币安"], url };
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ["EVENT_EVIDENCE_SOURCES", "EVENT_OUTLOOK_TOKEN", "COLLECT_ENABLED"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  process.env.EVENT_OUTLOOK_TOKEN = randomBytes(32).toString("hex");
+  process.env.COLLECT_ENABLED = "true";
+  for (const invalid of [{ url: url.replace("catalogId=48", "catalogId=161") }, { url: url.replace("pageSize=20", "pageSize=50") },
+    { label: "币安下架英文公告" }, { format: "binance_delisting_en_v1" }, { format: undefined }, { selector: "#news" }, { kind: "rss" },
+    // A query string stays reserved for the pinned formats.
+    { format: undefined, selector: "#news", url: "https://example.org/notices?page=1" }]) {
+    process.env.EVENT_EVIDENCE_SOURCES = JSON.stringify([{ ...config, ...invalid }]);
+    assert.throws(authorities);
+  }
+  process.env.EVENT_EVIDENCE_SOURCES = JSON.stringify([config]);
+  const watch = authorities()[0]!;
+  const now = Date.now();
+  const rows = Array.from({ length: 20 }, (_, i) => ({ id: 290000 - i, code: (i.toString(16) + "a".repeat(32)).slice(0, 32),
+    title: "Binance Will List Token" + i, type: 1, releaseDate: now - 1000 * (i + 1) }));
+  const encode = (articles: unknown[], catalogId = 48, code = "000000") =>
+    JSON.stringify({ code, success: true, data: { catalogs: [{ catalogId, catalogName: "New Cryptocurrency Listing", total: 2324, articles }] } });
+  const body = encode(rows);
+  const valid = extractSnapshot(watch, body, now);
+  assert.ok("entries" in valid && valid.entries.length === 20);
+  assert.equal(valid.entries[0]!.publishedAt, new Date(now - 1000).toISOString());
+  for (const invalid of [{ code: rows[1]!.code }, { code: "ABC" }, { title: "  " }, { releaseDate: undefined },
+    { releaseDate: String(now - 1000) }, { releaseDate: now + 1 }, { releaseDate: now - 5000 }]) {
+    assert.throws(() => extractSnapshot(watch, encode([{ ...rows[0], ...invalid }, ...rows.slice(1)]), now));
+  }
+  for (const text of [encode(rows.slice(1)), encode(rows, 161), encode(rows, 48, "100001"), body.slice(1)]) {
+    assert.throws(() => extractSnapshot(watch, text, now));
+  }
+  const fake = (date: number, age = "0") => async () => ({ status: 200, url, truncated: false,
+    headers: new Headers({ date: new Date(date).toUTCString(), age }), body: Buffer.from(body), text: () => body });
+  await assert.rejects(sample(watch, fake(now - 61_000)), /INVALID_FETCH_DATE/);
+  await assert.rejects(sample(watch, fake(now, "61")), /INVALID_FETCH/);
+  await sample(watch, async (requested, options) => {
+    assert.equal(requested, url);
+    assert.equal(options?.maxRedirects, 0);
+    assert.equal(options?.headers?.lang, "en");
+    return fake(now)();
+  });
+  const [event] = groupEvents([{ title: "币安将上线 ZAMA", summary: "", latest: "", eventKey: "story:binance-zama", refs: ["aihot:item:zama"],
+    factAt: new Date(now).toISOString(), origin: { itemId: "zama", sourceId: "test", url: "https://www.binance.com/en/support/announcement/detail/x",
+      channel: "news", firstParty: true } }], [], now, new Map(), await currentWatches(new Date()));
+  const proposal = (term: string) => ({ ...candidate, subject: "币安", anchor: term, evidence: "release", source: watch.label,
+    question: "币安新币上线英文公告是否有新标题包含“" + term + "”？", probe: { key: watch.key, op: "new_title", terms: [term] } });
+  assert.deepEqual(selectSuggestions(event!, [proposal("上线"), proposal("ZAMA")]), [proposal("ZAMA")]);
+});
+
 test("operator-pinned fields and official lists supply authenticated, replayable evidence, not model URLs", async t => {
   const app = Fastify();
   mainSite.http!(app);

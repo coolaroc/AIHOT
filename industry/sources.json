@@ -97,7 +97,7 @@
       "tier": "T1",
       "owner_entity_id": "binance",
       "participation_mode": "editorial",
-      "interval_minutes": 15,
+      "interval_minutes": 2,
       "tags": [
         "官方",
         "交易所",
@@ -129,7 +129,7 @@
       "tier": "T1",
       "owner_entity_id": "binance",
       "participation_mode": "editorial",
-      "interval_minutes": 15,
+      "interval_minutes": 2,
       "tags": [
         "官方",
         "交易所",
@@ -343,7 +343,7 @@
       "tier": "T1",
       "owner_entity_id": null,
       "participation_mode": "editorial",
-      "interval_minutes": 15,
+      "interval_minutes": 2,
       "tags": [
         "官方",
         "交易所",

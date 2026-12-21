@@ -32,6 +32,10 @@ API 和 Worker 同设 `EVENT_EVIDENCE_SOURCES`，最多 16 条，由运营逐一
   - 美区英文：`{"kind":"announcements","format":"okx_en_us_v5","label":"OKX 美区英文公告","url":"https://www.okx.com/api/v5/support/announcements","aliases":["OKX"]}`（链接限定 `/en-us/help/`）。
   - 国际英文：`{"kind":"announcements","format":"okx_en_global_v5","label":"OKX 国际英文公告","url":"https://www.okx.com/api/v5/support/announcements","aliases":["OKX"]}`（链接限定 `/help/`，适用于非美区海外出口，如副机直连）。
   二者均仅核对首次出现的新标题与报道中的英文原词或代码，按 `pTime` 毫秒判发布时间（不看业务生效时间），要求首页完整 20 条、倒序、链接唯一且与格式区域严格一致；区域漂移、Date 缺失/过旧或 Age 超过 60 秒视作缺采。用实际部署出口和受保护请求验证；不关闭 DNS 安全检查，不自动批准。
+- Binance 公告支持两种英文目录格式（均不能加 selector，url 必须与下面完全一致，是唯一允许带查询参数的地址）：
+  - 新币上线：`{"kind":"announcements","format":"binance_listing_en_v1","label":"币安新币上线英文公告","url":"https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20","aliases":["Binance","币安"]}`。
+  - 下架：`{"kind":"announcements","format":"binance_delisting_en_v1","label":"币安下架英文公告","url":"https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=161&pageNo=1&pageSize=20","aliases":["Binance","币安"]}`。
+  采样固定 `lang: en` 请求头（`zh-CN` 会返回中文标题），要求整页 20 条、目录编号一致、按 `releaseDate` 毫秒倒序、文章 code 唯一；与 OKX 一样检查 Date 和 Age，题目关键词只能是标题中的英文原词或代码。目录内还有合约、Alpha 等公告，新标题含指定代码不代表现货上线。
 - 新标题只支持 `new_title`。运营须核准列表完整性、更新频率、发布时间和标题语言；不可使用搜索结果、仅靠脚本加载或经过关键词筛选的列表。新增标题满足指定原词不代表当事人回应，不据此认定 X 发帖或交易所表态。
 - `COLLECT_ENABLED=true`、独立服务令牌及来源配置齐备后，`main-site.event-evidence` 每分钟采样；独立于模型和出题开关。检查任务 attempted/failed 及 `main_event_snapshots` 每源最新时间、连续性，保留 3 日。下游要求间隔不超过 100 秒，至少两次采样，不补点。模型仅看匹配项的 key、名称、类型与值，不能提供 URL；probe 只允许 unchanged 或 new_title，供评审的题面按字段、数字或关键词固定。没有 probe 的题不能直接结算。
 - 用运行时已设置的来源配置，在仓库根目录运行以下命令，只打印来源名称与指纹。把核准 key 分别配置给下游评审服务与账本，不能自动全选。更换 label、URL、类型、format、选择器、别名（含顺序）均换 key；切换期间保留旧源采集直到所有旧单完成。

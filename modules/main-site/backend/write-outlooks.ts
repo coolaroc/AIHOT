@@ -4,7 +4,7 @@ import { modelRoute } from "@aihot/backend/editorial/models";
 import { chatJson } from "@aihot/backend/providers/llm";
 import { completeReceipt } from "@aihot/backend/providers/receipts";
 import { z } from "zod";
-import { okxNotices } from "./event-evidence.ts";
+import { englishNotices } from "./event-evidence.ts";
 import { currentEvents, draft, outlookEnabled, readOutlooks, type OutlookEvent } from "./outlooks.ts";
 
 const promptVersion = "event-outlook-4";
@@ -45,7 +45,7 @@ export function selectSuggestions(event: OutlookEvent, raw: unknown[]) {
       const { op, terms, key } = s.probe;
       const watch = event.watches?.find(w => w.key === key && w.label === s.source);
       if (!watch || !s.question.includes(s.anchor) || !s.question.includes(s.subject)) return [];
-      if (watch.url === okxNotices && terms.some(t => !/^[a-z0-9 .&$%+-]+$/i.test(t))) return [];
+      if (englishNotices.has(watch.url) && terms.some(t => !/^[a-z0-9 .&$%+-]+$/i.test(t))) return [];
       // Bind the question reviewed downstream to the exact predicate, not a claim inferred from a title.
       if (op === "unchanged") {
         if (watch.kind !== "number" || !watch.value || terms.length || s.evidence !== "document_revision" ||

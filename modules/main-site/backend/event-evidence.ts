@@ -10,20 +10,32 @@ const okxFormats = {
   okx_en_global_v5: "OKX 国际英文公告",
 } as const;
 export type OkxNoticeFormat = keyof typeof okxFormats;
+// Binance CMS catalogs: the first page of one whole catalog, pinned to English titles.
+const binanceList = (catalogId: number) =>
+  `https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=${catalogId}&pageNo=1&pageSize=20`;
+export const binanceFormats = {
+  binance_listing_en_v1: { label: "币安新币上线英文公告", url: binanceList(48), catalogId: 48 },
+  binance_delisting_en_v1: { label: "币安下架英文公告", url: binanceList(161), catalogId: 161 },
+} as const;
+export type BinanceNoticeFormat = keyof typeof binanceFormats;
+/** Notice lists whose titles are English: proposed keywords must be the original English words or tickers. */
+export const englishNotices = new Set<string>([okxNotices, ...Object.values(binanceFormats).map(f => f.url)]);
 const source = z.object({
   label: z.string().trim().min(2).max(100), aliases: z.array(z.string().trim().min(2).max(64)).min(1).max(16),
   url: z.string().url().max(1024).refine(raw => {
     const u = URL.parse(raw);
-    return u?.protocol === "https:" && !u.username && !u.password && !u.hash && !u.search && u.href === raw;
+    return u?.protocol === "https:" && !u.username && !u.password && !u.hash && u.href === raw;
   }),
   kind: z.enum(["number", "rss", "announcements"]), selector: z.string().trim().min(1).max(200).optional(),
-  format: z.enum(["okx_en_us_v5", "okx_en_global_v5"]).optional(),
+  format: z.enum(["okx_en_us_v5", "okx_en_global_v5", "binance_listing_en_v1", "binance_delisting_en_v1"]).optional(),
 }).strict().refine(s => {
-  if (s.format || s.url === okxNotices) {
-    return !!s.format && s.url === okxNotices && s.kind === "announcements" &&
-      !s.selector && s.label === okxFormats[s.format];
+  const binance = Object.values(binanceFormats).some(f => f.url === s.url);
+  if (s.format || s.url === okxNotices || binance) {
+    if (!s.format || s.kind !== "announcements" || s.selector) return false;
+    if (s.format === "okx_en_us_v5" || s.format === "okx_en_global_v5") return s.url === okxNotices && s.label === okxFormats[s.format];
+    return s.url === binanceFormats[s.format].url && s.label === binanceFormats[s.format].label;
   }
-  return (s.kind !== "rss") === !!s.selector;
+  return !URL.parse(s.url)!.search && (s.kind !== "rss") === !!s.selector;
 });
 export type Authority = z.infer<typeof source> & { key: string; configHash: string };
 export type Snapshot = { value: string } | { entries: { id: string; title: string; publishedAt: string }[] };

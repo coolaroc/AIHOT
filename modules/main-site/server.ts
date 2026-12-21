@@ -5,6 +5,9 @@ import { outlookEnabled } from "./backend/outlooks.ts";
 import { registerOutlooks } from "./api/outlooks.ts";
 import { defineServerModule } from "@aihot/backend/modules";
 
+/** Exchange listing/delisting notice APIs: free public JSON whose news moves prices within minutes. */
+const EXCHANGE_NOTICES = new Set(["json-binance-listing", "json-binance-delisting", "json-upbit-trading"]);
+
 export default defineServerModule({
   name: "main-site",
   http: registerOutlooks,
@@ -26,6 +29,7 @@ export default defineServerModule({
   },
   trustedEditorialSources: ["feixiaohao-flash", "feixiaohao-article"],
   sourceInterval: ({ id, tier }) => {
+    if (EXCHANGE_NOTICES.has(id)) return 2;
     if (id === "feixiaohao-flash" || id === "feixiaohao-article") return 5;
     return tier === "T1" || tier === "T1_5" ? 15 : 30;
   },

@@ -3,7 +3,7 @@ import { sql } from "@aihot/backend/db";
 import { guardedFetch } from "@aihot/backend/lib/http-fetch";
 import { sha256 } from "@aihot/backend/lib/ids";
 import { load } from "cheerio";
-import { authorities, evidenceEnabled, type Authority, type OkxNoticeFormat, type Snapshot } from "./event-evidence.ts";
+import { authorities, binanceFormats, evidenceEnabled, type Authority, type BinanceNoticeFormat, type OkxNoticeFormat, type Snapshot } from "./event-evidence.ts";
 
 // Static, complete official notice lists only. The operator selects a single container,
 // never a keyword-filtered set of rows. Article links identify entries and are never fetched.
@@ -60,9 +60,34 @@ function okxAnnouncements(body: string, at: number, format: OkxNoticeFormat): Sn
   return { entries };
 }
 
+// A whole catalog's first page, newest first. Article codes identify entries; detail pages are never fetched.
+function binanceAnnouncements(body: string, at: number, format: BinanceNoticeFormat): Snapshot {
+  const page = JSON.parse(body);
+  const catalogs: unknown = page?.data?.catalogs;
+  if (page?.code !== "000000" || page.success !== true || !Array.isArray(catalogs) || catalogs.length !== 1 ||
+      catalogs[0]?.catalogId !== binanceFormats[format].catalogId || !Array.isArray(catalogs[0].articles) ||
+      catalogs[0].articles.length !== 20) throw Error("INCOMPLETE_LIST");
+  const seen = new Set<string>();
+  let last = at;
+  const entries = (catalogs[0].articles as unknown[]).map(row => {
+    const { title, code, releaseDate } = (row ?? {}) as Record<string, unknown>;
+    if (typeof title !== "string" || !title.trim() || title.length > 400 || typeof code !== "string" ||
+        !/^[a-f0-9]{32}$/.test(code) || seen.has(code) ||
+        typeof releaseDate !== "number" || !Number.isSafeInteger(releaseDate) || releaseDate < 1e12 || releaseDate > last) {
+      throw Error("UNRELIABLE_NOTICE");
+    }
+    seen.add(code);
+    last = releaseDate;
+    const url = `https://www.binance.com/en/support/announcement/detail/${code}`;
+    return { id: sha256(url), title: title.trim().replace(/\s+/g, " "), publishedAt: new Date(releaseDate).toISOString() };
+  });
+  return { entries };
+}
+
 export function extractSnapshot(s: Authority, body: string, at: number): Snapshot {
   if (body.includes("\uFFFD")) throw Error("INVALID_ENCODING");
   if (s.format === "okx_en_us_v5" || s.format === "okx_en_global_v5") return okxAnnouncements(body, at, s.format);
+  if (s.format) return binanceAnnouncements(body, at, s.format);
   if (s.kind === "announcements") return announcements(s, body, at);
   if (s.kind === "number") {
     const field = load(body)(s.selector!);
@@ -104,13 +129,15 @@ export async function sample(source: Authority, request = guardedFetch) {
   const isOkx = pinned.format === "okx_en_us_v5" || pinned.format === "okx_en_global_v5";
   const headers: Record<string, string> = { "cache-control": "no-cache" };
   if (isOkx) headers["accept-language"] = "en-US";
+  // The CMS answers in the `lang` header's language (zh-CN gives Chinese titles).
+  if (pinned.format && !isOkx) headers.lang = "en";
   const response = await request(pinned.url, { maxRedirects: 0, timeoutMs: 8000, maxBytes: 1_500_000, headers });
   const at = Date.now();
   const age = Number(response.headers.get("age") ?? 0);
   if (response.status !== 200 || response.truncated || response.url !== pinned.url || !Number.isFinite(age) || age < 0 || age > 60) {
     throw Error("INVALID_FETCH");
   }
-  if (isOkx) {
+  if (pinned.format) {
     const date = Date.parse(response.headers.get("date") ?? "");
     if (!Number.isFinite(date) || date > at + 10_000 || at - date > 60_000) throw Error("INVALID_FETCH_DATE");
   }

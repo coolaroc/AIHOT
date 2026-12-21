@@ -2,7 +2,7 @@
 
 ## 本站采集频率
 
-2026-11-17 起，本站模块固定为：非小号头条和官方快讯每 5 分钟，其他 T1、T1_5 信源每 15 分钟，其余信源每 30 分钟。每日 04:20 调频保持此规则，X 合并搜索按频率分组。此调整只改采集节奏，不改变入选门槛。
+2026-11-17 起，本站模块固定为：非小号头条和官方快讯每 5 分钟，其他 T1、T1_5 信源每 15 分钟，其余信源每 30 分钟。2026-12-21 起，Binance 上币、下架公告和 Upbit 交易公告这 3 个免费公开接口改为每 2 分钟。每日 04:20 调频保持此规则，X 合并搜索按频率分组。此调整只改采集节奏，不改变入选门槛。
 
 已有部署更新代码后，先在应用目录执行 `node --env-file=.env modules/main-site/scripts/apply-source-intervals.ts`，将已有启用信源的间隔和过晚的下次抓取时间更新，再重启 API 和 worker；Docker 部署先构建新镜像，执行 `docker compose run --rm --no-deps worker node modules/main-site/scripts/apply-source-intervals.ts`，再用 `docker compose up -d --no-deps --force-recreate api worker` 创建新容器。单纯执行 seed 不覆盖已有信源。脚本只调整数据库，不发采集或模型请求，不删除内容，也不打开安全阀。
 
@@ -120,6 +120,8 @@ try { console.log(await auditHistory("notify-target:feishu-reports")); } finally
 非 Docker 部署在项目目录把以上命令的 `docker compose exec -T worker node` 换成 `node --env-file=.env`，并确保 `.env` 中的 `DATABASE_URL` 指向该站数据库。其他目的地用同样方法操作：飞书内容主群 `feishu-content-main`、镜像群 `feishu-content-mirror`，钉钉内容群 `dingtalk-content-main`；查询审计时也替换 `notify-target:` 后面的键。钉钉还需设置 `DINGTALK_CONTENT_PUSH_ENABLED=true` 和 `DINGTALK_PUSH_WEBHOOK_URL`，机器人启用加签时设置 `DINGTALK_PUSH_SECRET`。
 
 ### 更新
+
+2026-12-21：Binance 上币、下架公告和 Upbit 交易公告改为每 2 分钟采集（每源每天约 720 次请求，只在出现新公告时才进入处理和模型）。已有部署执行上文的 `apply-source-intervals.ts` 立即生效，否则在下一次每日调频时生效。官方证据新增 Binance 英文公告格式，见 `modules/main-site/README.md`，需运营另行核准后才配置。没有迁移，也不删除数据。
 
 2026-12-21：`industry/sources.json` 新增 20 个信源（共 158 个）：美国 SEC、CFTC 和香港证监会、金管局的新闻稿，Binance 上币与下架公告、Upbit 交易公告，BNB Chain 博客，go-ethereum、Reth、Agave 的 GitHub Releases，Circle 新闻室、Tether 新闻，The Block、Rekt News、Bitcoin Magazine，以及 X 账号 @BNBCHAIN、@CoinbaseAssets、@ethena 和只作热度证据的 @Kalshi。运行 `node --env-file=.env scripts/seed.ts`（Docker 用 `docker compose run --rm --no-deps worker node scripts/seed.ts`）只添加缺失的 ID，不改已有信源；随后执行上文的 `apply-source-intervals.ts` 对齐抓取间隔。服务器在中国大陆时，这些海外信源要配置 `EGRESS_PROXY_URL`。没有迁移，也不删除数据。
 
