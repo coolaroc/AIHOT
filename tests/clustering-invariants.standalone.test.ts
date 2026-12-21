@@ -978,5 +978,23 @@ test("active Web3 GROUPING_PACK separates distinct protocol versions, data leade
   assert.equal(hardConflictCheck(llama, l2beat).level, "HARD_D", "distinct Web3 data leaderboards must hard-conflict");
 
   assert.equal(rawIsRollingUrl("https://www.binance.com/en/support/announcement/list", GROUPING_PACK), true);
+  // One announcement per detail page: two reports of the same page are the same occurrence.
+  assert.equal(rawIsRollingUrl("https://www.binance.com/en/support/announcement/detail/22be6a6edc4a482987fb477e2d33b6da", GROUPING_PACK), false);
   assert.equal(rawIsRollingUrl("https://blog.ethereum.org/2026/12/01/pectra", GROUPING_PACK), false);
+
+  // Tickers that are also English words name a project only when written as tickers.
+  const entitiesOf = (id: string, title: string) => rawExtractSignature(makeItem({ id, title }), GROUPING_PACK).entities;
+  for (const [i, title] of [
+    "The hype around memecoins is fading, analysts say", "Traders fed up with high fees move to L2s",
+    "Click the link to claim: phishing campaign targets wallet users", "Market Optimism Returns as stablecoin supply grows",
+    "Inner Circle: who really runs the stablecoin market", "Yield Curve Inverts Again",
+  ].entries()) {
+    assert.deepEqual([...entitiesOf(`w3-neg-${i}`, title)], [], title);
+  }
+  for (const [i, [entity, title]] of ([
+    ["hyperliquid", "HYPE 24 小时上涨 12%"], ["fed", "Fed holds rates steady"], ["chainlink", "LINK 质押 v0.3 上线"],
+    ["optimism", "Optimism 宣布 Superchain 升级"], ["circle", "Circle 在巴西深化机构布局"], ["curve", "Curve 推出 crvUSD 新市场"],
+  ] as const).entries()) {
+    assert.ok(entitiesOf(`w3-pos-${i}`, title).has(entity), title);
+  }
 });
