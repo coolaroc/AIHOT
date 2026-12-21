@@ -76,6 +76,223 @@
       "syndicate_fulltext": true
     },
     {
+      "id": "json-binance-listing",
+      "name": "Binance 上币公告",
+      "kind": "json_list",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "url": "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20",
+        "itemsPath": "data.catalogs.0.articles",
+        "titlePaths": [
+          "title"
+        ],
+        "urlTemplate": "https://www.binance.com/en/support/announcement/detail/{code}",
+        "publishedAtPath": "releaseDate",
+        "publishedAtUnit": "epoch_ms",
+        "externalIdPath": "id",
+        "sortByPublishedAt": true
+      },
+      "tier": "T1",
+      "owner_entity_id": "binance",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "交易所",
+        "上币"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "json-binance-delisting",
+      "name": "Binance 下架公告",
+      "kind": "json_list",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "url": "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=161&pageNo=1&pageSize=20",
+        "itemsPath": "data.catalogs.0.articles",
+        "titlePaths": [
+          "title"
+        ],
+        "urlTemplate": "https://www.binance.com/en/support/announcement/detail/{code}",
+        "publishedAtPath": "releaseDate",
+        "publishedAtUnit": "epoch_ms",
+        "externalIdPath": "id",
+        "sortByPublishedAt": true
+      },
+      "tier": "T1",
+      "owner_entity_id": "binance",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "交易所",
+        "下架"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "json-bnbchain-blog",
+      "name": "BNB Chain Blog",
+      "kind": "json_list",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "url": "https://www.bnbchain.org/en/blog",
+        "mode": "html_json_key",
+        "jsonKey": "data",
+        "titlePaths": [
+          "title"
+        ],
+        "summaryPaths": [
+          "excerpt"
+        ],
+        "urlTemplate": "https://www.bnbchain.org/en/blog/{slug}",
+        "publishedAtPath": "published_at",
+        "externalIdPath": "id",
+        "sortByPublishedAt": true,
+        "fetchPublicContent": true
+      },
+      "tier": "T1",
+      "owner_entity_id": "binance",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "公链"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "json-github-agave",
+      "name": "GitHub：Agave (Solana) Releases",
+      "kind": "json_list",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "url": "https://api.github.com/repos/anza-xyz/agave/releases?per_page=10",
+        "titlePaths": [
+          "name",
+          "tag_name"
+        ],
+        "bodyPaths": [
+          "body"
+        ],
+        "urlTemplate": "{raw:html_url}",
+        "publishedAtPath": "published_at",
+        "externalIdPath": "id",
+        "requireBoolean": {
+          "path": "prerelease",
+          "equals": false
+        },
+        "ingestNoiseFilter": {
+          "dropMarkersTitleOnly": [
+            "-rc.",
+            "-beta",
+            "-alpha"
+          ]
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "solana",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "一手",
+        "Solana",
+        "协议升级"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "json-github-geth",
+      "name": "GitHub：go-ethereum Releases",
+      "kind": "json_list",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "url": "https://api.github.com/repos/ethereum/go-ethereum/releases?per_page=10",
+        "titlePaths": [
+          "name",
+          "tag_name"
+        ],
+        "bodyPaths": [
+          "body"
+        ],
+        "urlTemplate": "{raw:html_url}",
+        "publishedAtPath": "published_at",
+        "externalIdPath": "id",
+        "requireBoolean": {
+          "path": "prerelease",
+          "equals": false
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "ethereum",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "一手",
+        "以太坊",
+        "协议升级"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "json-github-reth",
+      "name": "GitHub：Reth Releases",
+      "kind": "json_list",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "url": "https://api.github.com/repos/paradigmxyz/reth/releases?per_page=10",
+        "titlePaths": [
+          "name",
+          "tag_name"
+        ],
+        "bodyPaths": [
+          "body"
+        ],
+        "urlTemplate": "{raw:html_url}",
+        "publishedAtPath": "published_at",
+        "externalIdPath": "id",
+        "requireBoolean": {
+          "path": "prerelease",
+          "equals": false
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "paradigm",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "一手",
+        "以太坊",
+        "协议升级"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
       "id": "json-uniswap-blog",
       "name": "Uniswap Blog",
       "kind": "json_list",
@@ -100,6 +317,38 @@
       "tags": [
         "官方",
         "DeFi"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "json-upbit-trading",
+      "name": "Upbit 交易公告",
+      "kind": "json_list",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "url": "https://api-manager.upbit.com/api/v1/announcements?os=web&page=1&per_page=20&category=trade",
+        "itemsPath": "data.notices",
+        "titlePaths": [
+          "title"
+        ],
+        "urlTemplate": "https://upbit.com/service_center/notice?id={id}",
+        "publishedAtPath": "first_listed_at",
+        "externalIdPath": "id",
+        "sortByPublishedAt": true
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "交易所",
+        "上币",
+        "韩国"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false,
@@ -172,6 +421,41 @@
         "官方",
         "预言机",
         "RWA"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "web-circle-pressroom",
+      "name": "Circle Pressroom",
+      "kind": "web_list",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "url": "https://www.circle.com/pressroom",
+        "parseMode": "html",
+        "itemSelector": "a[href^='/pressroom/']",
+        "linkSelector": "a",
+        "titleSelector": "h3, h2, div",
+        "allowUrlPrefixes": [
+          "https://www.circle.com/pressroom/"
+        ],
+        "publishedAtUtcOffset": "+00:00",
+        "detail": {
+          "maxFetches": 6,
+          "titleSelector": "h1",
+          "titleAuthoritative": true
+        }
+      },
+      "tier": "T1",
+      "owner_entity_id": "circle",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "稳定币"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false,
@@ -391,6 +675,31 @@
       "enabled": true
     },
     {
+      "id": "rss-bitcoin-magazine",
+      "name": "Bitcoin Magazine",
+      "kind": "rss",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 10
+        },
+        "feedUrl": "https://bitcoinmagazine.com/feed",
+        "denyUrlPrefixes": [
+          "https://bitcoinmagazine.com/videos/"
+        ]
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 30,
+      "tags": [
+        "媒体",
+        "Bitcoin"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
       "id": "rss-bitcoin-optech",
       "name": "Bitcoin Optech",
       "kind": "rss",
@@ -431,6 +740,73 @@
         "官方",
         "Bitcoin",
         "协议升级"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "rss-rekt-news",
+      "name": "Rekt News",
+      "kind": "rss",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 3
+        },
+        "feedUrl": "https://rekt.news/rss/feed.xml"
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 30,
+      "tags": [
+        "媒体",
+        "安全"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "rss-tether-news",
+      "name": "Tether News",
+      "kind": "rss",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 5
+        },
+        "feedUrl": "https://tether.io/feed/"
+      },
+      "tier": "T1",
+      "owner_entity_id": "tether",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "稳定币"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "rss-theblock",
+      "name": "The Block",
+      "kind": "rss",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 15
+        },
+        "feedUrl": "https://www.theblock.co/rss.xml"
+      },
+      "tier": "T2",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 30,
+      "tags": [
+        "媒体",
+        "行业",
+        "融资/并购"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false,
@@ -1226,6 +1602,98 @@
       "enabled": true
     },
     {
+      "id": "rss-cftc-press",
+      "name": "美国 CFTC 新闻稿",
+      "kind": "rss",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "feedUrl": "https://www.cftc.gov/RSS/RSSGP/rssgp.xml"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "政策/监管"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "rss-sec-press",
+      "name": "美国 SEC 新闻稿",
+      "kind": "rss",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "feedUrl": "https://www.sec.gov/news/pressreleases.rss"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "政策/监管",
+        "SEC"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "rss-sfc-press",
+      "name": "香港证监会 SFC 新闻稿",
+      "kind": "rss",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "feedUrl": "https://www.sfc.hk/en/RSS-Feeds/Press-releases"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "政策/监管",
+        "香港"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "rss-hkma-press",
+      "name": "香港金管局 HKMA 新闻稿",
+      "kind": "rss",
+      "config": {
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "feedUrl": "https://www.hkma.gov.hk/eng/other-information/rss/rss_press-release.xml"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "政策/监管",
+        "稳定币",
+        "香港"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
       "id": "x-0xngmi",
       "name": "X：0xngmi / DefiLlama (@0xngmi)",
       "kind": "x_search",
@@ -1390,6 +1858,53 @@
       "enabled": true
     },
     {
+      "id": "x-bnbchain",
+      "name": "X：BNB Chain (@BNBCHAIN)",
+      "kind": "x_search",
+      "config": {
+        "query": "from:BNBCHAIN -filter:replies",
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "searchType": "Latest"
+      },
+      "tier": "T1",
+      "owner_entity_id": "binance",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "公链"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "x-coinbaseassets",
+      "name": "X：Coinbase Assets (@CoinbaseAssets)",
+      "kind": "x_search",
+      "config": {
+        "query": "from:CoinbaseAssets -filter:replies",
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "searchType": "Latest"
+      },
+      "tier": "T1",
+      "owner_entity_id": "coinbase",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "交易所",
+        "上币"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
       "id": "x-balchunas",
       "name": "X：Eric Balchunas 彭博ETF分析师 (@EricBalchunas)",
       "kind": "x_search",
@@ -1523,6 +2038,53 @@
       "tags": [
         "官方",
         "AI+Crypto"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "x-ethena",
+      "name": "X：Ethena (@ethena)",
+      "kind": "x_search",
+      "config": {
+        "query": "from:ethena -filter:replies",
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "searchType": "Latest"
+      },
+      "tier": "T1",
+      "owner_entity_id": "ethena",
+      "participation_mode": "editorial",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "稳定币",
+        "DeFi"
+      ],
+      "site_fulltext": false,
+      "syndicate_fulltext": false,
+      "enabled": true
+    },
+    {
+      "id": "x-kalshi",
+      "name": "X：Kalshi (@Kalshi)",
+      "kind": "x_search",
+      "config": {
+        "query": "from:Kalshi -filter:replies",
+        "_aihot": {
+          "initialBackfillLimit": 6
+        },
+        "searchType": "Latest"
+      },
+      "tier": "T1",
+      "owner_entity_id": null,
+      "participation_mode": "hot_signal",
+      "interval_minutes": 15,
+      "tags": [
+        "官方",
+        "预测市场"
       ],
       "site_fulltext": false,
       "syndicate_fulltext": false,

@@ -121,6 +121,8 @@ try { console.log(await auditHistory("notify-target:feishu-reports")); } finally
 
 ### 更新
 
+2026-12-21：`industry/sources.json` 新增 20 个信源（共 158 个）：美国 SEC、CFTC 和香港证监会、金管局的新闻稿，Binance 上币与下架公告、Upbit 交易公告，BNB Chain 博客，go-ethereum、Reth、Agave 的 GitHub Releases，Circle 新闻室、Tether 新闻，The Block、Rekt News、Bitcoin Magazine，以及 X 账号 @BNBCHAIN、@CoinbaseAssets、@ethena 和只作热度证据的 @Kalshi。运行 `node --env-file=.env scripts/seed.ts`（Docker 用 `docker compose run --rm --no-deps worker node scripts/seed.ts`）只添加缺失的 ID，不改已有信源；随后执行上文的 `apply-source-intervals.ts` 对齐抓取间隔。服务器在中国大陆时，这些海外信源要配置 `EGRESS_PROXY_URL`。没有迁移，也不删除数据。
+
 2026-11-20：站点 timeline、pool、条目详情和事件报道统一提供 `source.iconUrl`，图片通过现有签名代理返回绝对地址。X 作者姓名、账号和头像独立于全文授权；`x.contentAvailable=false` 时只提供作者信息，媒体为空、引用为空，正文仍按原授权限制。没有图片的来源返回 `iconUrl: null`。无需迁移或回填，重建并更新 API 和 web 后生效。
 
 本次非小号主站编辑源接入：`industry/sources.json` 已统一为当前 136 个 Web3 信源和两个主站编辑源（共 138 个）。重新运行 seed 只添加缺失 ID，不覆盖后台配置，也不删除已有信源或内容；此前加入过主站源的部署，需在后台对照种子更新 `requireValue`、`bodyPaths`、摘要字段和头条链接。`modules/main-site/server.ts` 仅授权两个明确 ID 保留上游精选决定，T1 与 owner 不授予此权限。没有新增迁移或数据删除。更新代码并重建 API、worker 和 web 后生效；已有内容可用后台重新发布或评估流程复核。AI 站新增历史搜索与单篇内容读取，见 [AI 接入](ai-integration.md)。
