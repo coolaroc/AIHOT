@@ -8,6 +8,16 @@
 
 回退时移除本站模块的 `sourceInterval`，运行同一脚本恢复引擎按产出调频，再重启 API 和 worker。付费服务仍按现有预算熔断。
 
+## 合并后自动上线
+
+服务器上的定时任务 `aihot-deploy.timer` 每 2 分钟看一次 `main`。有新提交，且该提交的 `check`、`docker` 两项检查都通过，就从提交内容构建镜像，依次替换 `api` 和 `worker`；任一个不健康就换回原镜像，这个提交不再自动重试。GitHub 上不存服务器密钥，也不装 runner（仓库是公开的）。
+
+- **合并到 `main` 就等于上线。**
+- 改动涉及数据库迁移、`docker-compose.yml`、`deploy/Caddyfile`、`.env.example` 或 `industry/sources.json` 时只记录、不上线，由人按下文“更新”一节操作，完成后运行 `aihot-auto-deploy --adopt`。
+- 日志：`/opt/aihot-deploy/deploy.log`。重试失败的提交：`aihot-auto-deploy --retry`。暂停：`systemctl stop aihot-deploy.timer`。
+- 人工换回上一版：先停定时任务，再 `docker tag aihot-app:previous aihot-app:latest`，然后 `docker compose up -d --no-deps --no-build api worker`。
+- 安装或更新脚本（合并不会改动服务器上正在用的脚本）：`install -m 755 deploy/auto-deploy.sh /usr/local/sbin/aihot-auto-deploy`，`cp deploy/aihot-deploy.service deploy/aihot-deploy.timer /etc/systemd/system/`，首次先运行 `aihot-auto-deploy --adopt`，再 `systemctl daemon-reload && systemctl enable --now aihot-deploy.timer`。
+
 ## 本站模型路由
 
 2026-11-15 实测 AIHub 此模型忽略独立的 system 消息，真实预筛返回摘要而非 JSON。本站设置 `LLM_SYSTEM_IN_USER=true`，思考预设设置 `systemInUser: true`，将原指令前置到 user 内容；图片内容仍保留为多模态部分。官方预设保持标准 system 消息。此兼容方式改变时回执身份也改变，避免复用旧格式的结果。

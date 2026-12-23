@@ -1,0 +1,10 @@
+[Unit]
+Description=AIHOT: deploy origin/main once its checks have passed
+After=docker.service network-online.target fxhaidevbuild.slice
+Wants=network-online.target fxhaidevbuild.slice
+
+[Service]
+Type=oneshot
+Nice=10
+TimeoutStartSec=40min
+ExecStart=/usr/local/sbin/aihot-auto-deploy
