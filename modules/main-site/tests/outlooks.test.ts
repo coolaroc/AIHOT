@@ -64,7 +64,8 @@ test("one event yields distinct outcomes, not multiple reactions or already esta
     { ...reply, angle: "disclosure", subject: "乙基金", question: "乙基金会否对首批名单再次表态？", change: "再表态" },
     payout, { ...payout, change: "款项到达", question: "甲平台首批赔付会到账吗？" }, disclosure, milestone,
   ]);
-  assert.deepEqual(choices.map(c => c.question), [reply.question, payout.question, disclosure.question, milestone.question]);
+  // event-outlook-5: concrete next steps lead, the single response draft comes last.
+  assert.deepEqual(choices.map(c => c.question), [payout.question, disclosure.question, milestone.question, reply.question]);
   assert.ok(choices.every(c => !("angle" in c)));
   assert.deepEqual(selectSuggestions(event!, [{ ...payout, evidence: "other" }, { ...payout, angle: "price" },
     { ...payout, angle: undefined }, { ...payout, question: "是否会完成首批赔付？" }]), []);
