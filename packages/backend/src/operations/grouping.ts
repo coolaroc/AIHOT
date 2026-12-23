@@ -34,7 +34,7 @@ export async function waitingSelectedNews(): Promise<WaitingNews[]> {
     LEFT JOIN receipts r ON r.id = a.grouping_receipt_id
     LEFT JOIN article_revisions revision ON revision.article_id = a.id AND revision.revision = a.revision
     WHERE a.grouping_status <> 'complete' AND a.processing_state = 'analyzed'
-      AND s.participation_mode = 'editorial' AND s.tier <> 'EXCLUDE_MP'
+      AND s.participation_mode = 'editorial' AND (s.tier <> 'EXCLUDE_MP' OR (an.output->>'nominated')::boolean)
       AND an.relevance = 'pass' AND an.selected
       AND (NOT a.backfill OR a.published_at IS NOT NULL)
       AND coalesce(o.visibility, 'public') = 'public'

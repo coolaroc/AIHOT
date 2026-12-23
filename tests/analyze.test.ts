@@ -33,7 +33,7 @@ const CLASSED_SOURCE = `test-analyze-classed-${T}`;
 
 interface Req { step: AnalysisStep; marker: string; user: string }
 const requests: Req[] = [];
-const MARKERS = ["OUTAGE_SHORT", "OUTAGE_ARTICLE", "OUTAGE_TITLEONLY", "CLEAR", "EARLY_HIGH", "EARLY_LOW", "NEAR_UNSEL", "LOW", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "TRUSTED_UNDER", "CLASS_RAISE_BAND", "BAD_STRUCT", "BAD_MERGED_KEY", "BAD_MERGED_EMPTY", "SPLIT_MODEL"];
+const MARKERS = ["OUTAGE_SHORT", "OUTAGE_ARTICLE", "OUTAGE_TITLEONLY", "CLEAR", "EARLY_HIGH", "EARLY_LOW", "NEAR_UNSEL", "LOW", "OFFTOPIC", "BARE", "VAGUE", "THIN", "SENSITIVE", "推文", "WORDY", "REFUSAL", "RENUMBER", "UNMENDED", "ECOSYS", "TRUSTED_UNDER", "NOMINATED_YES", "NOMINATED_NOT", "CLASS_RAISE_BAND", "BAD_STRUCT", "BAD_MERGED_KEY", "BAD_MERGED_EMPTY", "SPLIT_MODEL"];
 // The scores sit around the pack's T1 threshold and critical band, so each case means the same
 // after a site recalibrates them: in-band scores take two votes, out-of-band scores early-stop after one,
 // selected items run content understanding and unselected items run merged structure+summary.
@@ -270,6 +270,22 @@ test("a trusted editorial source runs understand and generates an AI reason even
     await publishArticle(id);
     const [p] = await sql<{ selected: boolean; reason: string | null }[]>`SELECT selected, reason FROM publications WHERE article_id = ${id}`;
     assert.deepEqual([p!.selected, p!.reason], [true, "理由 TRUSTED_UNDER"]);
+  } finally {
+    installModules([]);
+  }
+});
+
+test("a report nominated by rule needs no prefilter or score, and its neighbours keep the normal path", async () => {
+  const sourceId = `nominated-${OFFICIAL_SOURCE}`;
+  await sql`INSERT INTO sources (id, name, kind, tier, participation_mode, next_fetch_at) VALUES (${sourceId}, 'Nominated', 'rss', 'EXCLUDE_MP', 'editorial', '2100-01-01')`;
+  installModules([defineServerModule({ name: "nominate-test", nominates: (a) => a.sourceId === sourceId && a.title.includes("NOMINATED_YES") })]);
+  try {
+    const yes = await analyzeArticle(await article("NOMINATED_YES", { sourceId }));
+    assert.deepEqual([yes!.output!.relevance, yes!.output!.selected, yes!.output!.score, yes!.output!.reasonZh], ["pass", true, null, "理由 NOMINATED_YES"]);
+    assert.deepEqual(calls("NOMINATED_YES").sort(), ["structure", "understand"]);
+    const no = await analyzeArticle(await article("NOMINATED_NOT", { sourceId }));
+    assert.equal(no!.output!.selected, false);
+    assert.ok(calls("NOMINATED_NOT").includes("prefilter"));
   } finally {
     installModules([]);
   }

@@ -76,6 +76,35 @@ test('a confirmed but redundant explanation stays in all, and an editor can expl
   assert.ok((await read('/api/site/timeline?limit=40')).includes(id));
 });
 
+test('a data figure nominated by rule enters selection from an unscored source, after grouping and only once', async () => {
+  installModules([mainSite]);
+  try {
+    await sql`INSERT INTO sources(id,name,kind,tier,participation_mode,next_fetch_at)
+      VALUES ('rss-panews','PANews','rss','EXCLUDE_MP','editorial','2100-01-01')`;
+    const add = async (key: string, title: string, addsValue: boolean | null, status = 'complete') => {
+      const { articleId } = await upsertMaterial({ sourceId: 'rss-panews', url: `https://example.org/${T}/${key}`, title,
+        bodyText: '完整的数据正文。', bodyStatus: 'ok', via: 'fetch', publishedAt: new Date(Date.now() - 60_000) });
+      await sql`INSERT INTO analyses(article_id,input_revision,origin,relevance,title_zh,summary_zh,selected)
+        VALUES (${articleId},1,'rule','pass',${title},'数据摘要',true)`;
+      await sql`UPDATE articles SET grouping_status=${status},selection_adds_value=${addsValue} WHERE id=${articleId}`;
+      await publishArticle(articleId);
+      return articleId;
+    };
+    const selected = async (id: string) => (await sql`SELECT selected FROM publications WHERE article_id=${id}`)[0]!.selected;
+    const flow = '比特币现货 ETF 昨日总净流出 2.17 亿美元，灰度 BTC 净流入 868.45 万美元居首';
+    const id = await add('flow', flow, true);
+    assert.equal(await selected(id), true);
+    const push = await selectedContent(id);
+    assert.deepEqual([push.status, push.status === 'skipped' && push.reason], ['skipped', 'not a first-party source'], 'a daily figure is shown, not pushed');
+    assert.equal(await selected(await add('waiting', flow, null, 'pending')), false, 'it still waits for its news identity');
+    assert.equal(await selected(await add('repeat', flow, false)), false, 'a repeat of shown news opens no second card');
+    assert.equal(await selected(await add('other', '美国 HYPE 现货 ETF 单日净流入 229.81 万美元', true)), false, 'the tier still excludes everything else');
+    await sql`INSERT INTO editorial_overrides(article_id,fields,reason,updated_by) VALUES (${id},'{"selected":false}','editor deselected','test')`;
+    await publishArticle(id);
+    assert.equal(await selected(id), false);
+  } finally { installModules([]); }
+});
+
 test('only explicitly trusted editorial sources retain upstream selection; T1 and similar IDs do not', async () => {
   installModules([mainSite]);
   try {

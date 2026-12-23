@@ -257,6 +257,11 @@ export interface ServerModule {
   sourceInterval?: (source: { id: string; tier: string }) => number | undefined;
   /** Explicitly trusted editorial source IDs whose selection is decided by their publisher, never by a T1 label. */
   trustedEditorialSources?: readonly string[];
+  /**
+   * Single reports the site always nominates for 精选, by source and original title, whatever the tier or score.
+   * Unlike trusted sources they still wait for grouping and the added-value decision (publication/rules.ts).
+   */
+  nominates?: (article: { sourceId: string; title: string }) => boolean;
   /** Who besides the engine's admin may open gray pages (ModulePage.gray) and read their data (admin/preview.ts). */
   preview?: (cookieHeader: string | undefined) => Promise<Previewer | null>;
   /** Admits only ModulePage.admin pages and their read-only data, not other /api/admin permissions. */

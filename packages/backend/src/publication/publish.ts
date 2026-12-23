@@ -20,7 +20,7 @@ import { isStrippedImage, normalizeStrippedImages } from "../media/imgproxy.ts";
 import { hasPicture } from "../content/cover.ts";
 import {
   bodyModeOf, channelOf, displayTags, isAwaitingReview, isIndexable, isOriginalSuppressed, isPoolEligible, isSelectable,
-  isIndependentSelectedSource, isOfficialEditorialSource, mayRedistribute, publicSourceName, type SourceFacts,
+  isIndependentSelectedSource, isNominated, isOfficialEditorialSource, mayRedistribute, publicSourceName, type SourceFacts,
 } from "./rules.ts";
 import { showsPost } from "./items.ts";
 import { foldableSelectionCondition, latestCompositeCondition, ownFactEvidenceCondition } from "./scope.ts";
@@ -380,7 +380,7 @@ async function writePublication(tx: Tx, articleId: string, options: PublishOptio
   // Explicit imports can retain an editorial decision already published elsewhere.
   const eligible = isPoolEligible({ participationMode: source.participation_mode, relevance, title, summary, originalPost: !!original })
     && (!article.backfill || article.published_at !== null || !!options.releasedAt);
-  const selectionCandidate = isSelectable(eligible, judgedSelected, source.tier);
+  const selectionCandidate = isSelectable(eligible, judgedSelected, source.tier, isNominated(source, article.title));
   // Scoring nominates a report; a completed identity/value decision admits it to selection.
   // Ordinary candidates wait for that decision: a timeout or missing answer is no evidence of new value.
   // Explicitly trusted upstream editors already made their selection; local overrides still take priority.

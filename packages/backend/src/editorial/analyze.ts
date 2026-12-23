@@ -38,7 +38,7 @@ import { MarketAssetSchema, MarketCatalystSchema, normalizeMarketAssets, normali
 import { promptText, promptVersion } from "./prompts.ts";
 import { originalPostCopy } from "../content/posts.ts";
 import { normalizeStrippedImages } from "../media/imgproxy.ts";
-import { channelOf, isOfficialEditorialSource } from "../publication/rules.ts";
+import { channelOf, isNominated, isOfficialEditorialSource } from "../publication/rules.ts";
 import { wordingProblems } from "./wording.ts";
 
 export { buildMaterial, loadAnalyzeInput, type AnalyzeInputArticle };
@@ -592,13 +592,16 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}, p
   checkAnalysisRunning();
   // Missing article text waits for a later revision, before any paid step; displayable original posts keep their judgement.
   if (awaitsMaterial(a)) return { prefilter: null, scores: null, writing: null, structure: null };
-  const prefilter = await runSelectionPrefilter(a, opts);
-  if (prefilter.label === "BLOCK") return { prefilter, scores: null, writing: null, structure: null };
+  const source = { id: a.source.id ?? "", participation_mode: a.source.participationMode ?? "" };
+  // A report nominated by the site's rule is relevant by definition: a bare macro figure must not be blocked as off-topic.
+  const nominated = isNominated(source, a.title);
+  const prefilter = nominated ? null : await runSelectionPrefilter(a, opts);
+  if (prefilter?.label === "BLOCK") return { prefilter, scores: null, writing: null, structure: null };
   const original = originalPostCopy(a.xPost, a.url);
   const failClosedRefusal = Boolean(editorialPolicy().reviewAnalysis);
 
-  // Trusted official editorial sources still enter 精选 directly, so generate real AI copy and reason via understand regardless of score.
-  const officialEditorial = isOfficialEditorialSource({ id: a.source.id ?? "", participation_mode: a.source.participationMode ?? "" });
+  // Trusted official editorial sources and nominated reports still enter 精选 directly, so generate real AI copy and reason via understand regardless of score.
+  const officialEditorial = nominated || isOfficialEditorialSource(source);
 
   const [structureRoute, summarizeRoute] = await Promise.all([modelRoute("structure"), modelRoute("summarize")]);
   const canMergeUnselected = !summarizeSkipsModel(a, original) && structureRoute.model === summarizeRoute.model;
@@ -672,7 +675,7 @@ export async function runAnalysis(a: AnalyzeInputArticle, opts: StepOpts = {}, p
 }
 
 /** One judgement from the steps: the selection rule, the reader-facing copy and the structure. */
-export function normalizeAnalysis(run: AnalysisRun) {
+export function normalizeAnalysis(run: AnalysisRun, nominated = false) {
   const label = run.prefilter?.label;
   const titleZh = collapseWhitespace(run.writing?.titleZh ?? "");
   const summaryZh = (run.writing?.summaryZh ?? "").trim();
@@ -681,7 +684,7 @@ export function normalizeAnalysis(run: AnalysisRun) {
   const values = run.scores && !run.scores.refused ? run.scores.values : null;
   const score = shownScore(run.scores);
   const threshold = run.scores?.threshold ?? null;
-  const selected = relevance === "pass" && scoresSelect(run.scores);
+  const selected = relevance === "pass" && (nominated || scoresSelect(run.scores));
   const subjects = run.structure?.subjects ?? [];
   const tags = [...(run.structure?.tags ?? [])];
   for (const s of subjects) {
@@ -744,7 +747,8 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
     stepRefused = true;
     run = { prefilter: null, scores: null, writing: null, structure: null };
   }
-  const out = normalizeAnalysis(run);
+  const nominated = isNominated({ id: input.source.id ?? "", participation_mode: input.source.participationMode ?? "" }, input.title);
+  const out = normalizeAnalysis(run, nominated);
   const contentRefused = stepRefused || out.scoreRefused || out.understandRefused;
   let reviewMeta: Record<string, unknown> | undefined;
   let reviewReceipts: number[] = [];
@@ -800,6 +804,7 @@ export async function analyzeArticle(articleId: string, opts: StepOpts = {}): Pr
   const w = run.writing;
   const detail = {
     prefilter: run.prefilter && { label: run.prefilter.label, reason: run.prefilter.reason },
+    ...(nominated ? { nominated: true } : {}),
     scores: out.scores, scoreModel: out.scoreModel, threshold: out.threshold, ...(out.scoreRefused ? { scoreRefused: true } : {}),
     ...(out.understandRefused ? { understandRefused: true } : {}),
     ...(stepRefused ? { stepRefused: true } : {}),

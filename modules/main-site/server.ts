@@ -2,6 +2,7 @@ import { sql } from "@aihot/backend/db";
 import { collectSnapshots, evidenceEnabled } from "./backend/event-evidence.ts";
 import { collectionEnabled, modelCallsEnabled } from "@aihot/backend/config";
 import { outlookEnabled } from "./backend/outlooks.ts";
+import { isDataNews } from "./backend/data-news.ts";
 import { registerOutlooks } from "./api/outlooks.ts";
 import { defineServerModule } from "@aihot/backend/modules";
 
@@ -28,6 +29,7 @@ export default defineServerModule({
     return { removedOutlooks: rows.count, removedSamples: old.count };
   },
   trustedEditorialSources: ["feixiaohao-flash", "feixiaohao-article"],
+  nominates: isDataNews,
   sourceInterval: ({ id, tier }) => {
     if (EXCHANGE_NOTICES.has(id)) return 2;
     if (id === "feixiaohao-flash" || id === "feixiaohao-article") return 5;
