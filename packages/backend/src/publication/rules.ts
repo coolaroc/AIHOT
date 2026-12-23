@@ -65,6 +65,12 @@ export function isOfficialEditorialSource(source: Pick<SourceFacts, "id" | "part
     && serverModules().some((m) => m.trustedEditorialSources?.includes(source.id));
 }
 
+/** A report the site's module nominates for 精选 by rule instead of by score. */
+export function isNominated(source: Pick<SourceFacts, "id" | "participation_mode">, title: string): boolean {
+  return source.participation_mode === "editorial"
+    && serverModules().some((m) => m.nominates?.({ sourceId: source.id, title }) === true);
+}
+
 export function channelOf(sourceKind: string, hasXPost: boolean): "x" | "news" {
   return sourceKind === "x_search" || hasXPost ? "x" : "news";
 }
@@ -107,9 +113,9 @@ export function isConfirmedWithdrawnItem(p: {
   return p.analysisId !== null || p.hasWithdrawnOverride || p.title.trim().length > 0;
 }
 
-/** Selected: pool eligible, judged selected, and the source tier may enter the selection. */
-export function isSelectable(eligible: boolean, judgedSelected: boolean | null, tier: string): boolean {
-  return eligible && judgedSelected === true && tier !== "EXCLUDE_MP";
+/** Selected: pool eligible, judged selected, and the source tier may enter the selection (or the report is nominated by rule). */
+export function isSelectable(eligible: boolean, judgedSelected: boolean | null, tier: string, nominated = false): boolean {
+  return eligible && judgedSelected === true && (tier !== "EXCLUDE_MP" || nominated);
 }
 
 /**
